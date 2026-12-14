@@ -1,7 +1,7 @@
 //! Renders the currently visible sensor rows into a clean, full-length PNG card
 //! (independent of window size / scroll position).
 
-use crate::config::Columns;
+use crate::config::{ColumnId, Columns};
 use crate::logo;
 use ab_glyph::{point, Font, FontArc, GlyphId, PxScale, ScaleFont};
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
@@ -199,20 +199,16 @@ pub fn render(rows: &[SnapRow], meta: &SnapMeta, scale: f32) -> Option<image::Rg
     let fonts = load_fonts()?;
     let s = scale.clamp(1.0, 3.0);
     let pad = 20.0;
-    let name_w = 330.0;
-    let col_w = 108.0;
-    let mut cols: Vec<&str> = vec!["Value"];
-    if meta.columns.min {
-        cols.push("Min");
+    let name_w = if meta.columns.fill { 330.0 } else { meta.columns.name_width.clamp(220.0, 560.0) };
+    let mut cols: Vec<(ColumnId, f32, f32)> = Vec::new(); // (column, x from card left, width)
+    let mut cx = name_w;
+    for c in meta.columns.visible() {
+        let w = if c.id == ColumnId::Graph { c.width.clamp(90.0, 260.0) } else { c.width.clamp(84.0, 220.0) };
+        cols.push((c.id, cx, w));
+        cx += w;
     }
-    if meta.columns.max {
-        cols.push("Max");
-    }
-    if meta.columns.avg {
-        cols.push("Avg");
-    }
-    let graph_w = if meta.columns.graph { 130.0 } else { 0.0 };
-    let width = pad * 2.0 + name_w + col_w * cols.len() as f32 + graph_w + 16.0;
+    let table_w = cx + 10.0;
+    let width = pad * 2.0 + table_w;
     let header_h = 76.0;
     let colhead_h = 28.0;
     let row_h = |r: &SnapRow| match r.kind {
@@ -257,15 +253,14 @@ pub fn render(rows: &[SnapRow], meta: &SnapMeta, scale: f32) -> Option<image::Rg
     );
 
     // Column header
-    let value_right = |i: usize| card_x + name_w + col_w * (i + 1) as f32;
     let mut y = card_y;
     draw_text(&mut pm, &fonts.semibold, "SENSOR", (card_x + 14.0) * s, (y + 19.0) * s, 10.5 * s, faint);
-    for (i, c) in cols.iter().enumerate() {
-        draw_text_right(&mut pm, &fonts.semibold, &c.to_uppercase(), (value_right(i) - 10.0) * s, (y + 19.0) * s, 10.5 * s, faint);
-    }
-    if graph_w > 0.0 {
-        let gx = value_right(cols.len() - 1) + 16.0;
-        draw_text(&mut pm, &fonts.semibold, "HISTORY", gx * s, (y + 19.0) * s, 10.5 * s, faint);
+    for (id, x, w) in &cols {
+        if *id == ColumnId::Graph {
+            draw_text(&mut pm, &fonts.semibold, id.header(), (card_x + x + 12.0) * s, (y + 19.0) * s, 10.5 * s, faint);
+        } else {
+            draw_text_right(&mut pm, &fonts.semibold, id.header(), (card_x + x + w - 10.0) * s, (y + 19.0) * s, 10.5 * s, faint);
+        }
     }
     y += colhead_h;
     fill_rect(&mut pm, (card_x + 1.0) * s, y * s, (card_w - 2.0) * s, 1.0 * s, [0x22, 0x2B, 0x3B, 255]);
@@ -280,7 +275,7 @@ pub fn render(rows: &[SnapRow], meta: &SnapMeta, scale: f32) -> Option<image::Rg
                 fill_rect(&mut pm, (card_x + 1.0) * s, (y + 2.0) * s, (card_w - 2.0) * s, (h - 2.0) * s, [0x19, 0x20, 0x2E, 255]);
                 fill_rect(&mut pm, (card_x + 1.0) * s, (y + 2.0) * s, 3.0 * s, (h - 2.0) * s, [color[0], color[1], color[2], 255]);
                 draw_text(&mut pm, &fonts.icons, &icon.to_string(), indent * s, (y + 23.0) * s, 16.0 * s, *color);
-                let name = ellipsize(&fonts.semibold, &r.name, 14.0 * s, (name_w + col_w * 2.0 - 40.0) * s);
+                let name = ellipsize(&fonts.semibold, &r.name, 14.0 * s, (table_w * 0.62) * s);
                 draw_text(&mut pm, &fonts.semibold, &name, (indent + 24.0) * s, (y + 23.0) * s, 14.0 * s, text);
                 if !r.summary.is_empty() {
                     let right = card_x + card_w - 14.0;
@@ -298,26 +293,21 @@ pub fn render(rows: &[SnapRow], meta: &SnapMeta, scale: f32) -> Option<image::Rg
                 zebra = !zebra;
                 let name = ellipsize(&fonts.regular, &r.name, 12.8 * s, (name_w - (indent - card_x) - 8.0) * s);
                 draw_text(&mut pm, &fonts.regular, &name, indent * s, (y + 16.0) * s, 12.8 * s, text);
-                let vals = {
-                    let mut v = vec![(&r.value, r.value_color)];
-                    if meta.columns.min {
-                        v.push((&r.min, dim));
-                    }
-                    if meta.columns.max {
-                        v.push((&r.max, dim));
-                    }
-                    if meta.columns.avg {
-                        v.push((&r.avg, dim));
-                    }
-                    v
-                };
-                for (i, (t, c)) in vals.iter().enumerate() {
-                    let f = if i == 0 { &fonts.semibold } else { &fonts.regular };
-                    draw_text_right(&mut pm, f, t, (value_right(i) - 10.0) * s, (y + 16.0) * s, 12.8 * s, *c);
-                }
-                if graph_w > 0.0 && !r.history.is_empty() {
-                    let gx = value_right(cols.len() - 1) + 16.0;
-                    sparkline(&mut pm, gx * s, (y + 4.0) * s, (graph_w - 20.0) * s, (h - 8.0) * s, &r.history, r.graph_color);
+                for (id, x, w) in &cols {
+                    let (t, c, strong) = match id {
+                        ColumnId::Value => (&r.value, r.value_color, true),
+                        ColumnId::Min => (&r.min, dim, false),
+                        ColumnId::Max => (&r.max, dim, false),
+                        ColumnId::Avg => (&r.avg, dim, false),
+                        ColumnId::Graph => {
+                            if !r.history.is_empty() {
+                                sparkline(&mut pm, (card_x + x + 12.0) * s, (y + 4.0) * s, (w - 22.0) * s, (h - 8.0) * s, &r.history, r.graph_color);
+                            }
+                            continue;
+                        }
+                    };
+                    let f = if strong { &fonts.semibold } else { &fonts.regular };
+                    draw_text_right(&mut pm, f, t, (card_x + x + w - 10.0) * s, (y + 16.0) * s, 12.8 * s, c);
                 }
             }
         }

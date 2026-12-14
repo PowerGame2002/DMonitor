@@ -10,7 +10,9 @@
 | | |
 |---|---|
 | **Fa nézet** | Eszköz → szenzortípus → szenzor (→ al-szenzor, pl. magonkénti órajel), Érték / Min / Max / Átlag / Előzmény oszlopokkal |
-| **Sablonok** | Mentett nézetek: látható típusok, eszközök, kinyitott csoportok, elrejtett szenzorok, oszlopok. Egy kattintás vagy `Ctrl+1…9`. Beépített: *All sensors, Temperatures, Thermals & Fans, Performance, GPU, Storage, Battery*. Módosítás után `•` jelzés, Mentés / Visszaállítás gomb. Indítási sablon beállítható. |
+| **Rugalmas oszlopok** | Oszlopcím húzása: **átrendezés**. Oszlopszél húzása: **szélesség**, dupla katt a szélen: **automatikus illesztés**. A fejlécen jobb klikk: oszlopok be/ki, sorrend, „kitöltés az ablak szélességére”, visszaállítás. Széles ablaknál nincs többé nagy rés a nevek és az értékek között. |
+| **Húzd és ejtsd** | **Eszköz** fejlécének húzása: eszközök sorrendje. **Típuscsoport** (pl. Clocks) húzása: a típusok sorrendje minden eszközben. **Kedvencek** húzása: kedvencek sorrendje. Eszközre jobb klikk: Fel / Le / sorrend visszaállítása. |
+| **Sablonok** | Mentett nézetek: látható típusok, eszközök, sorrend, kinyitott csoportok, elrejtett szenzorok, oszlopelrendezés (sorrend + szélesség). Egy kattintás vagy `Ctrl+1…9`. Beépített: *All sensors, Temperatures, Thermals & Fans, Performance, GPU, Storage, Battery*. Módosítás után `•` jelzés, Mentés / Visszaállítás gomb. Indítási sablon beállítható. |
 | **Típus-chipek** | Kattintás: típus be/ki. **Shift/Ctrl+kattintás vagy dupla katt: csak ez a típus, minden eszközben kinyitva.** Jobb klikk: kinyitás / becsukás mindenhol. |
 | **Csoport-fejléc** | Kattintás: nyit/csuk. **Shift+kattintás: ugyanazt a típust minden eszközben nyitja/csukja.** |
 | **Snapshot** 📷 | A látható sorokat **teljes hosszban** (nem csak a képernyőn látszó részt) szép PNG kártyára rendereli: logó, gépnév, idő, sablonnév, mini grafikonok. Mentés a `Képek\DMonitor` mappába és vágólapra. `Ctrl+S` / `F12`, 1×/2×/3× felbontás. |
@@ -52,7 +54,7 @@ cargo build --release
 * `dmonitor.exe --dump`: minden szenzor kiírása a konzolra, provider-időzítésekkel
 * `dmonitor.exe --export-logo <mappa>`: a logó PNG-k és `.ico` exportja
 
-A beállítások és sablonok helye: `%APPDATA%\DMonitor\config.json`.
+A beállítások és sablonok helye: `%APPDATA%\DMonitor\config.json`. **Hordozható mód** (Beállítások → Templates & data): ha az exe mellett van egy `dmonitor.json`, az app azt használja, és semmit nem ír az `%APPDATA%`-ba. Ez pendrive-on is kényelmes.
 
 ## Felépítés
 

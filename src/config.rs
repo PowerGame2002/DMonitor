@@ -5,18 +5,146 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColumnId {
+    Value,
+    Min,
+    Max,
+    Avg,
+    Graph,
+}
+
+impl ColumnId {
+    pub const ALL: [ColumnId; 5] = [ColumnId::Value, ColumnId::Min, ColumnId::Max, ColumnId::Avg, ColumnId::Graph];
+
+    pub fn header(self) -> &'static str {
+        match self {
+            ColumnId::Value => "VALUE",
+            ColumnId::Min => "MIN",
+            ColumnId::Max => "MAX",
+            ColumnId::Avg => "AVG",
+            ColumnId::Graph => "HISTORY",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            ColumnId::Value => "Value",
+            ColumnId::Min => "Min",
+            ColumnId::Max => "Max",
+            ColumnId::Avg => "Average",
+            ColumnId::Graph => "History graph",
+        }
+    }
+
+    pub fn default_width(self) -> f32 {
+        match self {
+            ColumnId::Value => 112.0,
+            ColumnId::Graph => 170.0,
+            _ => 104.0,
+        }
+    }
+
+    pub fn min_width(self) -> f32 {
+        match self {
+            ColumnId::Graph => 60.0,
+            _ => 54.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub id: ColumnId,
+    pub visible: bool,
+    pub width: f32,
+}
+
+pub const NAME_MIN_W: f32 = 140.0;
+pub const COL_MAX_W: f32 = 900.0;
+
+/// Table layout: sensor-name column width plus the ordered value columns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Columns {
-    pub min: bool,
-    pub max: bool,
-    pub avg: bool,
-    pub graph: bool,
+    pub name_width: f32,
+    /// Stretch the sensor-name column so the table always fills the window.
+    pub fill: bool,
+    pub list: Vec<Column>,
 }
 
 impl Default for Columns {
     fn default() -> Self {
-        Self { min: true, max: true, avg: false, graph: true }
+        Self {
+            name_width: 340.0,
+            fill: false,
+            list: ColumnId::ALL
+                .iter()
+                .map(|&id| Column { id, visible: id != ColumnId::Avg, width: id.default_width() })
+                .collect(),
+        }
+    }
+}
+
+impl Columns {
+    pub fn visible(&self) -> impl Iterator<Item = &Column> {
+        self.list.iter().filter(|c| c.visible)
+    }
+
+    #[allow(dead_code)]
+    pub fn is_visible(&self, id: ColumnId) -> bool {
+        self.list.iter().any(|c| c.id == id && c.visible)
+    }
+
+    pub fn get_mut(&mut self, id: ColumnId) -> Option<&mut Column> {
+        self.list.iter_mut().find(|c| c.id == id)
+    }
+
+    pub fn set_width(&mut self, id: ColumnId, w: f32) {
+        if let Some(c) = self.get_mut(id) {
+            c.width = w.clamp(id.min_width(), COL_MAX_W).round();
+        }
+    }
+
+    /// Move `id` so it sits directly before `before` (or last when `None`).
+    pub fn move_before(&mut self, id: ColumnId, before: Option<ColumnId>) {
+        let Some(from) = self.list.iter().position(|c| c.id == id) else { return };
+        let col = self.list.remove(from);
+        let to = before.and_then(|b| self.list.iter().position(|c| c.id == b)).unwrap_or(self.list.len());
+        self.list.insert(to, col);
+    }
+
+    pub fn shift(&mut self, id: ColumnId, delta: isize) {
+        let Some(i) = self.list.iter().position(|c| c.id == id) else { return };
+        let j = i as isize + delta;
+        if j >= 0 && (j as usize) < self.list.len() {
+            self.list.swap(i, j as usize);
+        }
+    }
+
+    /// Repair layouts coming from older / hand-edited config files.
+    pub fn sanitize(&mut self) {
+        let mut seen = Vec::new();
+        self.list.retain(|c| {
+            let fresh = !seen.contains(&c.id);
+            seen.push(c.id);
+            fresh
+        });
+        for id in ColumnId::ALL {
+            if !self.list.iter().any(|c| c.id == id) {
+                self.list.push(Column { id, visible: false, width: id.default_width() });
+            }
+        }
+        for c in &mut self.list {
+            if !c.width.is_finite() || c.width <= 0.0 {
+                c.width = c.id.default_width();
+            }
+            c.width = c.width.clamp(c.id.min_width(), COL_MAX_W);
+        }
+        if !self.name_width.is_finite() {
+            self.name_width = 340.0;
+        }
+        self.name_width = self.name_width.clamp(NAME_MIN_W, 1600.0);
     }
 }
 
@@ -37,6 +165,10 @@ pub struct ViewState {
     /// Per-type expansion override applied to every device ("expand all Temperatures").
     pub open_kinds: BTreeMap<SensorKind, bool>,
     pub columns: Columns,
+    /// Preferred device order (hardware ids); devices not listed keep their natural order after these.
+    pub hw_order: Vec<String>,
+    /// Preferred sensor-type order inside every device.
+    pub kind_order: Vec<SensorKind>,
 }
 
 impl Default for ViewState {
@@ -49,6 +181,8 @@ impl Default for ViewState {
             open: BTreeMap::new(),
             open_kinds: BTreeMap::new(),
             columns: Columns::default(),
+            hw_order: Vec::new(),
+            kind_order: Vec::new(),
         }
     }
 }
@@ -60,6 +194,14 @@ impl ViewState {
 
     pub fn only_hw(kinds: &[HardwareKind]) -> Self {
         Self { hw_kinds: kinds.iter().copied().collect(), ..Default::default() }
+    }
+
+    pub fn kind_rank(&self, k: SensorKind) -> usize {
+        self.kind_order.iter().position(|x| *x == k).unwrap_or(1000 + k as usize)
+    }
+
+    pub fn hw_rank(&self, id: &str, natural: usize) -> usize {
+        self.hw_order.iter().position(|x| x == id).unwrap_or(100_000 + natural)
     }
 
     pub fn is_hw_open(&self, hw_id: &str) -> bool {
@@ -173,7 +315,21 @@ impl Default for Config {
     }
 }
 
+/// Portable mode: a `dmonitor.json` next to the executable is used instead of %APPDATA%.
+pub fn portable_path() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|d| d.join("dmonitor.json"))
+}
+
+pub fn is_portable() -> bool {
+    portable_path().map(|p| p.exists()).unwrap_or(false)
+}
+
 pub fn app_dir() -> PathBuf {
+    if let Some(p) = portable_path().filter(|p| p.exists()) {
+        if let Some(d) = p.parent() {
+            return d.to_path_buf();
+        }
+    }
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     base.join("DMonitor")
 }
@@ -185,7 +341,10 @@ fn user_dir(sub: &str) -> PathBuf {
 
 impl Config {
     pub fn path() -> PathBuf {
-        app_dir().join("config.json")
+        match portable_path().filter(|p| p.exists()) {
+            Some(p) => p,
+            None => app_dir().join("config.json"),
+        }
     }
 
     pub fn load() -> Self {
@@ -197,6 +356,10 @@ impl Config {
             cfg.templates = default_templates();
         }
         cfg.refresh_ms = cfg.refresh_ms.clamp(250, 10_000);
+        cfg.view.columns.sanitize();
+        for t in &mut cfg.templates {
+            t.view.columns.sanitize();
+        }
         if let Some(name) = cfg.startup_template.clone() {
             if let Some(t) = cfg.templates.iter().find(|t| t.name == name) {
                 cfg.view = t.view.clone();
@@ -207,14 +370,30 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let dir = app_dir();
-        let _ = std::fs::create_dir_all(&dir);
+        let path = Self::path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
         if let Ok(s) = serde_json::to_string_pretty(self) {
-            let tmp = dir.join("config.json.tmp");
+            let tmp = path.with_extension("json.tmp");
             if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(&tmp, Self::path());
+                let _ = std::fs::rename(&tmp, &path);
             }
         }
+    }
+
+    /// Switch between portable (next to the exe) and per-user (%APPDATA%) storage.
+    pub fn set_portable(&self, on: bool) -> std::io::Result<()> {
+        let Some(p) = portable_path() else { return Ok(()) };
+        if on {
+            std::fs::write(&p, serde_json::to_string_pretty(self).unwrap_or_default())?;
+        } else {
+            if p.exists() {
+                std::fs::remove_file(&p)?;
+            }
+            self.save();
+        }
+        Ok(())
     }
 
     pub fn snapshot_dir(&self) -> PathBuf {

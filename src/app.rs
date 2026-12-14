@@ -1,6 +1,6 @@
 //! The DMonitor user interface.
 
-use crate::config::{default_templates, Config, Template, ViewState};
+use crate::config::{default_templates, ColumnId, Columns, Config, Template, ViewState, NAME_MIN_W};
 use crate::model::*;
 use crate::monitor::{Command, Monitor, Snapshot};
 use crate::providers::win;
@@ -11,6 +11,8 @@ use eframe::egui::{
     Stroke, StrokeKind, TextureHandle, Ui,
 };
 use egui_phosphor::regular as ph;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -26,6 +28,117 @@ enum Row<'a> {
     Sensor { s: &'a Sensor, depth: u8, open: bool },
 }
 
+#[derive(Clone, PartialEq, Debug)]
+enum DragItem {
+    Hw(String),
+    Group(String, SensorKind),
+    Fav(String),
+}
+
+struct RowDrag {
+    item: DragItem,
+    label: String,
+    icon: &'static str,
+    color: Color32,
+}
+
+#[derive(Clone, Debug)]
+enum DropAt {
+    Hw(Option<String>),
+    Group(Option<SensorKind>),
+    Fav(Option<String>),
+}
+
+/// Row rectangles collected while painting, used to resolve drag & drop.
+#[derive(Default)]
+struct DropTargets {
+    hw: Vec<(String, Rect)>,
+    groups: Vec<(String, SensorKind, Rect)>,
+    favs: Vec<(String, Rect)>,
+    block_end: HashMap<String, f32>,
+}
+
+impl DropTargets {
+    /// Where a dragged row would land for pointer height `y`: (slot, marker y, marker x).
+    fn slot(&self, item: &DragItem, y: f32) -> Option<(DropAt, f32, f32)> {
+        match item {
+            DragItem::Hw(id) => {
+                let x = self.hw.first()?.1.left() + 4.0;
+                for (h, r) in self.hw.iter().filter(|(h, _)| h != id) {
+                    if y < r.center().y {
+                        return Some((DropAt::Hw(Some(h.clone())), r.top() - 2.0, x));
+                    }
+                }
+                let last = self.hw.last()?;
+                let end = self.block_end.get(&last.0).copied().unwrap_or(last.1.bottom());
+                Some((DropAt::Hw(None), end + 2.0, x))
+            }
+            DragItem::Group(hw, kind) => {
+                let mine: Vec<&(String, SensorKind, Rect)> = self.groups.iter().filter(|(h, _, _)| h == hw).collect();
+                let x = mine.first()?.2.left() + 22.0;
+                for (_, k, r) in mine.iter().filter(|(_, k, _)| k != kind) {
+                    if y < r.center().y {
+                        return Some((DropAt::Group(Some(*k)), r.top() - 1.0, x));
+                    }
+                }
+                let end = self.block_end.get(hw).copied()?;
+                Some((DropAt::Group(None), end, x))
+            }
+            DragItem::Fav(id) => {
+                let x = self.favs.first()?.1.left() + 22.0;
+                for (f, r) in self.favs.iter().filter(|(f, _)| f != id) {
+                    if y < r.center().y {
+                        return Some((DropAt::Fav(Some(f.clone())), r.top() - 1.0, x));
+                    }
+                }
+                let end = self.block_end.get(FAV_KEY).copied().or(self.favs.last().map(|f| f.1.bottom()))?;
+                Some((DropAt::Fav(None), end, x))
+            }
+        }
+    }
+}
+
+/// Column geometry for one frame, relative to a row's left edge.
+struct TableLayout {
+    name_w: f32,
+    cols: Vec<(ColumnId, f32, f32)>, // (column, x offset, width)
+    total: f32,
+}
+
+impl TableLayout {
+    fn new(c: &Columns, avail: f32) -> Self {
+        let sum: f32 = c.visible().map(|c| c.width).sum();
+        let name_w = if c.fill { (avail - sum).max(NAME_MIN_W) } else { c.name_width };
+        let mut x = name_w;
+        let mut cols = Vec::new();
+        for col in c.visible() {
+            cols.push((col.id, x, col.width));
+            x += col.width;
+        }
+        Self { name_w, cols, total: x }
+    }
+}
+
+/// Widest content per column, measured while painting (for auto-fit).
+#[derive(Default)]
+struct Fit {
+    name: f32,
+    cols: HashMap<ColumnId, f32>,
+}
+
+fn sorted_hw_ids(view: &ViewState, snap: &Snapshot) -> Vec<String> {
+    let mut v: Vec<(usize, &Hardware)> = snap.hardware.iter().enumerate().collect();
+    v.sort_by_key(|(i, h)| view.hw_rank(&h.id, *i));
+    let mut ids: Vec<String> = v.into_iter().map(|(_, h)| h.id.clone()).collect();
+    // Remember the place of devices that are currently absent (e.g. unplugged).
+    for id in &view.hw_order {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    ids
+}
+
 #[derive(Clone)]
 enum Action {
     ToggleOpen(String, bool),
@@ -39,6 +152,8 @@ enum Action {
     ToggleFavorite(String),
     Select(String),
     CopyText(String),
+    MoveHw(String, isize),
+    ResetOrder,
 }
 
 struct Toast {
@@ -74,6 +189,10 @@ pub struct DMonitorApp {
     snapping: bool,
     log_started: Option<Instant>,
     last_on_top: Option<bool>,
+    row_drag: Option<RowDrag>,
+    col_drag: Option<ColumnId>,
+    fit_cur: RefCell<Fit>,
+    fit_last: Fit,
 }
 
 const TEMPLATE_ICONS: &[&str] = &[
@@ -122,6 +241,10 @@ impl DMonitorApp {
             snapping: false,
             log_started: None,
             last_on_top: None,
+            row_drag: None,
+            col_drag: None,
+            fit_cur: RefCell::new(Fit::default()),
+            fit_last: Fit::default(),
         }
     }
 
@@ -171,13 +294,17 @@ impl DMonitorApp {
             }
         }
 
-        for hw in &snap.hardware {
+        let mut hws: Vec<(usize, &Hardware)> = snap.hardware.iter().enumerate().collect();
+        hws.sort_by_key(|(i, h)| view.hw_rank(&h.id, *i));
+        for (_, hw) in hws {
             if !view.hw_kinds.contains(&hw.kind) || view.hidden_hw.contains(&hw.id) {
                 continue;
             }
             let hw_match = searching && hw.name.to_lowercase().contains(&q);
             let mut hw_rows = Vec::new();
-            for g in &hw.groups {
+            let mut groups: Vec<&SensorGroup> = hw.groups.iter().collect();
+            groups.sort_by_key(|g| view.kind_rank(g.kind));
+            for g in groups {
                 if !view.kinds.contains(&g.kind) {
                     continue;
                 }
@@ -353,6 +480,31 @@ impl DMonitorApp {
                 self.toast("Copied to clipboard", None, false);
                 return;
             }
+            Action::MoveHw(id, d) => {
+                let snap = self.snap.clone();
+                let mut order = sorted_hw_ids(v, &snap);
+                let visible: Vec<String> = order
+                    .iter()
+                    .filter(|x| snap.hardware.iter().any(|h| &h.id == *x && v.hw_kinds.contains(&h.kind) && !v.hidden_hw.contains(&h.id)))
+                    .cloned()
+                    .collect();
+                if let Some(i) = visible.iter().position(|x| *x == id) {
+                    let j = i as isize + d;
+                    if j >= 0 && (j as usize) < visible.len() {
+                        let other = &visible[j as usize];
+                        let a = order.iter().position(|x| *x == id);
+                        let b = order.iter().position(|x| x == other);
+                        if let (Some(a), Some(b)) = (a, b) {
+                            order.swap(a, b);
+                            v.hw_order = order;
+                        }
+                    }
+                }
+            }
+            Action::ResetOrder => {
+                v.hw_order.clear();
+                v.kind_order.clear();
+            }
         }
         self.mark_dirty();
     }
@@ -490,28 +642,31 @@ impl DMonitorApp {
         let snap = self.snap.clone();
         let rows = self.build_rows(&snap);
         let mut out = format!("DMonitor  —  {}  —  {}\n", self.computer, snap.time.format("%Y-%m-%d %H:%M:%S"));
-        out.push_str("Sensor\tValue\tMin\tMax\n");
+        let cols: Vec<ColumnId> = self.cfg.view.columns.visible().map(|c| c.id).filter(|c| *c != ColumnId::Graph).collect();
+        out.push_str("Sensor");
+        for c in &cols {
+            out.push('\t');
+            out.push_str(c.title());
+        }
+        out.push('\n');
+        let vals = |s: &Sensor| -> String {
+            cols.iter()
+                .map(|c| match c {
+                    ColumnId::Value => self.fmt(s, s.value),
+                    ColumnId::Min => self.fmt(s, s.stats.min),
+                    ColumnId::Max => self.fmt(s, s.stats.max),
+                    _ => self.fmt(s, s.stats.avg),
+                })
+                .collect::<Vec<_>>()
+                .join("\t")
+        };
         for r in rows {
             match r {
                 Row::FavHeader { .. } => out.push_str("★ Favorites\n"),
-                Row::Fav { hw, s } => out.push_str(&format!(
-                    "  {} › {}\t{}\t{}\t{}\n",
-                    short_hw(&hw.name),
-                    s.name,
-                    self.fmt(s, s.value),
-                    self.fmt(s, s.stats.min),
-                    self.fmt(s, s.stats.max)
-                )),
+                Row::Fav { hw, s } => out.push_str(&format!("  {} › {}\t{}\n", short_hw(&hw.name), s.name, vals(s))),
                 Row::Hw { hw, .. } => out.push_str(&format!("\n{}\n", hw.name)),
                 Row::Group { g, .. } => out.push_str(&format!("  {}\n", g.kind.label())),
-                Row::Sensor { s, depth, .. } => out.push_str(&format!(
-                    "{}{}\t{}\t{}\t{}\n",
-                    "  ".repeat(depth as usize),
-                    s.name,
-                    self.fmt(s, s.value),
-                    self.fmt(s, s.stats.min),
-                    self.fmt(s, s.stats.max)
-                )),
+                Row::Sensor { s, depth, .. } => out.push_str(&format!("{}{}\t{}\n", "  ".repeat(depth as usize), s.name, vals(s))),
             }
         }
         ctx.copy_text(out);
@@ -604,20 +759,9 @@ impl DMonitorApp {
                     self.cfg.always_on_top = !on_top;
                     self.mark_dirty();
                 }
-                let cols = &mut self.cfg.view.columns;
-                let before = cols.clone();
-                ui.menu_button(RichText::new(ph::TABLE).size(17.0), |ui| {
-                    ui.label(RichText::new("Columns").color(TEXT_DIM).size(11.5));
-                    ui.checkbox(&mut cols.min, "Min");
-                    ui.checkbox(&mut cols.max, "Max");
-                    ui.checkbox(&mut cols.avg, "Average");
-                    ui.checkbox(&mut cols.graph, "History graph");
-                })
-                .response
-                .on_hover_text("Columns");
-                if before != self.cfg.view.columns {
-                    self.mark_dirty();
-                }
+                ui.menu_button(RichText::new(ph::TABLE).size(17.0), |ui| self.columns_menu(ui))
+                    .response
+                    .on_hover_text("Columns: order, width and visibility");
                 if icon_button(ui, ph::ARROW_COUNTER_CLOCKWISE, "Reset Min / Max / Avg  (Ctrl+R)", false).clicked() {
                     self.monitor.send(Command::ResetStats);
                     self.toast("Min / Max / Avg reset", None, false);
@@ -897,17 +1041,8 @@ impl DMonitorApp {
     fn tree(&mut self, ui: &mut Ui) {
         let snap = self.snap.clone();
         let ctx = ui.ctx().clone();
-        let cols = self.cfg.view.columns.clone();
         let compact = self.cfg.compact;
         let (h_hw, h_group, h_sensor) = if compact { (28.0, 22.0, 20.0) } else { (32.0, 25.0, 23.0) };
-        let value_w = 104.0;
-        let graph_w = if cols.graph { 150.0 } else { 0.0 };
-        let mut ncols = 1;
-        for c in [cols.min, cols.max, cols.avg] {
-            if c {
-                ncols += 1;
-            }
-        }
 
         if snap.tick == 0 {
             ui.centered_and_justified(|ui| {
@@ -916,36 +1051,21 @@ impl DMonitorApp {
             return;
         }
 
-        let rows = self.build_rows(&snap);
-        let full = ui.available_rect_before_wrap();
-        let width = full.width();
-        let values_x = full.right() - graph_w - value_w * ncols as f32 - 10.0;
+        // Content widths measured while painting the previous frame (used by auto-fit).
+        {
+            let cur = std::mem::take(&mut *self.fit_cur.borrow_mut());
+            if cur.name > 0.0 {
+                self.fit_last = cur;
+            }
+        }
 
-        // Sticky column header
-        let (hrect, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
-        let p = ui.painter();
-        let hf = font_sb(10.5);
-        p.text(pos2(hrect.left() + 14.0, hrect.center().y), Align2::LEFT_CENTER, "SENSOR", hf.clone(), TEXT_FAINT);
-        let mut labels = vec!["VALUE"];
-        if cols.min {
-            labels.push("MIN");
-        }
-        if cols.max {
-            labels.push("MAX");
-        }
-        if cols.avg {
-            labels.push("AVG");
-        }
-        for (i, l) in labels.iter().enumerate() {
-            let right = values_x + value_w * (i + 1) as f32 - 10.0;
-            p.text(pos2(right, hrect.center().y), Align2::RIGHT_CENTER, l, hf.clone(), TEXT_FAINT);
-        }
-        if cols.graph {
-            p.text(pos2(full.right() - graph_w + 8.0, hrect.center().y), Align2::LEFT_CENTER, "HISTORY", hf.clone(), TEXT_FAINT);
-        }
-        p.hline(hrect.x_range(), hrect.bottom() - 0.5, Stroke::new(1.0, BORDER));
+        let rows = self.build_rows(&snap);
+        let avail = ui.available_width();
+        let lay = TableLayout::new(&self.cfg.view.columns, avail - 2.0);
+        let (hrect, _) = ui.allocate_exact_size(vec2(avail, 26.0), Sense::hover());
 
         if rows.is_empty() {
+            self.table_header(ui, hrect, &lay, 0.0);
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(format!("{}  No sensors match the current view", ph::FUNNEL)).size(15.0).color(TEXT_DIM));
@@ -961,10 +1081,17 @@ impl DMonitorApp {
 
         let mut actions: Vec<Action> = Vec::new();
         let shift = ui.input(|i| i.modifiers.shift);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let mut new_drag: Option<RowDrag> = None;
+        let mut targets = DropTargets::default();
+        let mut drop: Option<DropAt> = None;
+        let dragging = self.row_drag.as_ref().map(|d| d.item.clone());
+
+        let out = egui::ScrollArea::both().id_salt("sensor-table").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            let w = ui.available_width();
+            let w = lay.total;
             let mut zebra = false;
+            let mut block: Option<String> = None;
             for row in &rows {
                 match row {
                     Row::FavHeader { open, count } => {
@@ -981,7 +1108,7 @@ impl DMonitorApp {
                             p.text(
                                 pos2(rect.right() - 12.0, rect.center().y),
                                 Align2::RIGHT_CENTER,
-                                format!("{} pinned", count),
+                                format!("{} pinned  ·  drag to reorder", count),
                                 font(12.0),
                                 TEXT_FAINT,
                             );
@@ -990,28 +1117,51 @@ impl DMonitorApp {
                             actions.push(Action::ToggleOpen(FAV_KEY.into(), !open));
                         }
                         zebra = false;
+                        block = Some(FAV_KEY.to_string());
                     }
                     Row::Hw { hw, open } => {
                         ui.add_space(4.0);
-                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_hw), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_hw), Sense::click_and_drag());
+                        targets.hw.push((hw.id.clone(), rect));
+                        let is_dragged = dragging == Some(DragItem::Hw(hw.id.clone()));
                         if ui.is_rect_visible(rect) {
                             let p = ui.painter();
                             let c = hw_color(hw.kind);
-                            p.rect_filled(rect, CornerRadius::same(7), if resp.hovered() { HOVER } else { HW_ROW });
+                            p.rect_filled(rect, CornerRadius::same(7), if resp.hovered() || is_dragged { HOVER } else { HW_ROW });
                             p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::same(2), c);
                             caret(p, rect.left() + 12.0, rect.center().y, *open);
                             p.text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, hw_icon(hw.kind), font(17.0), c);
-                            let name_rect = Rect::from_min_max(pos2(rect.left() + 54.0, rect.top()), pos2(values_x + value_w, rect.bottom()));
-                            let galley = p.layout_no_wrap(hw.name.clone(), font_sb(14.0), TEXT);
-                            p.with_clip_rect(name_rect).galley(pos2(name_rect.left(), rect.center().y - galley.size().y / 2.0), galley, TEXT);
+                            let mut name_right = rect.right() - 12.0;
                             if self.cfg.show_summaries {
                                 let s = self.summary(hw);
-                                p.text(pos2(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, s, font(12.5), TEXT_DIM);
+                                let g = p.layout_no_wrap(s, font(12.5), TEXT_DIM);
+                                let gx = rect.right() - 12.0 - g.size().x;
+                                name_right = gx - 16.0;
+                                p.galley(pos2(gx, rect.center().y - g.size().y / 2.0), g, TEXT_DIM);
+                            }
+                            let name_rect =
+                                Rect::from_min_max(pos2(rect.left() + 54.0, rect.top()), pos2(name_right.max(rect.left() + 120.0), rect.bottom()));
+                            let galley = p.layout_no_wrap(hw.name.clone(), font_sb(14.0), TEXT);
+                            p.with_clip_rect(name_rect).galley(pos2(name_rect.left(), rect.center().y - galley.size().y / 2.0), galley, TEXT);
+                            if is_dragged {
+                                p.rect_stroke(rect, CornerRadius::same(7), Stroke::new(1.0, ACCENT.linear_multiply(0.6)), StrokeKind::Inside);
                             }
                         }
-                        let resp = match &hw.tooltip {
-                            Some(t) => resp.on_hover_text(format!("{}\n{}", hw.name, t)),
-                            None => resp,
+                        if resp.drag_started() {
+                            new_drag = Some(RowDrag {
+                                item: DragItem::Hw(hw.id.clone()),
+                                label: hw.name.clone(),
+                                icon: hw_icon(hw.kind),
+                                color: hw_color(hw.kind),
+                            });
+                        }
+                        let resp = if self.row_drag.is_none() {
+                            match &hw.tooltip {
+                                Some(t) => resp.on_hover_text(format!("{}\n{}\nDrag to move the device", hw.name, t)),
+                                None => resp.on_hover_text("Drag to move the device"),
+                            }
+                        } else {
+                            resp
                         };
                         if resp.clicked() {
                             actions.push(Action::ToggleOpen(hw.id.clone(), !open));
@@ -1023,6 +1173,19 @@ impl DMonitorApp {
                             }
                             if ui.button(format!("{}  Collapse all groups", ph::ARROWS_IN_SIMPLE)).clicked() {
                                 actions.push(Action::SetHwGroupsOpen(hw.id.clone(), false));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button(format!("{}  Move up", ph::ARROW_UP)).clicked() {
+                                actions.push(Action::MoveHw(hw.id.clone(), -1));
+                                ui.close();
+                            }
+                            if ui.button(format!("{}  Move down", ph::ARROW_DOWN)).clicked() {
+                                actions.push(Action::MoveHw(hw.id.clone(), 1));
+                                ui.close();
+                            }
+                            if ui.button(format!("{}  Reset device & type order", ph::ARROW_COUNTER_CLOCKWISE)).clicked() {
+                                actions.push(Action::ResetOrder);
                                 ui.close();
                             }
                             ui.separator();
@@ -1041,12 +1204,15 @@ impl DMonitorApp {
                         });
                         ui.add_space(2.0);
                         zebra = false;
+                        block = Some(hw.id.clone());
                     }
                     Row::Group { hw, g, open, count } => {
-                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_group), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_group), Sense::click_and_drag());
+                        targets.groups.push((hw.id.clone(), g.kind, rect));
+                        let is_dragged = dragging == Some(DragItem::Group(hw.id.clone(), g.kind));
                         if ui.is_rect_visible(rect) {
                             let p = ui.painter();
-                            if resp.hovered() {
+                            if resp.hovered() || is_dragged {
                                 p.rect_filled(rect, CornerRadius::same(5), HOVER);
                             }
                             let x = rect.left() + 26.0;
@@ -1056,11 +1222,23 @@ impl DMonitorApp {
                             let r = p.text(pos2(x + 36.0, rect.center().y), Align2::LEFT_CENTER, g.kind.label(), font_sb(12.5), TEXT_DIM);
                             p.text(pos2(r.right() + 8.0, rect.center().y), Align2::LEFT_CENTER, format!("{}", count), font(11.0), TEXT_FAINT);
                         }
-                        let resp = resp.on_hover_text(format!(
-                            "Click: expand / collapse\nShift + click: {} {} in every device",
-                            if *open { "collapse" } else { "expand" },
-                            g.kind.label()
-                        ));
+                        if resp.drag_started() {
+                            new_drag = Some(RowDrag {
+                                item: DragItem::Group(hw.id.clone(), g.kind),
+                                label: format!("{}  (all devices)", g.kind.label()),
+                                icon: kind_icon(g.kind),
+                                color: kind_color(g.kind),
+                            });
+                        }
+                        let resp = if self.row_drag.is_none() {
+                            resp.on_hover_text(format!(
+                                "Click: expand / collapse\nShift + click: {} {} in every device\nDrag: change the order of sensor types",
+                                if *open { "collapse" } else { "expand" },
+                                g.kind.label()
+                            ))
+                        } else {
+                            resp
+                        };
                         if resp.clicked() {
                             if shift {
                                 actions.push(Action::ToggleKindEverywhere(g.kind, !open));
@@ -1086,6 +1264,11 @@ impl DMonitorApp {
                                 actions.push(Action::HideKind(g.kind));
                                 ui.close();
                             }
+                            ui.separator();
+                            if ui.button(format!("{}  Reset device & type order", ph::ARROW_COUNTER_CLOCKWISE)).clicked() {
+                                actions.push(Action::ResetOrder);
+                                ui.close();
+                            }
                         });
                         zebra = false;
                     }
@@ -1093,29 +1276,318 @@ impl DMonitorApp {
                         let (rect, resp) = ui.allocate_exact_size(vec2(w, h_sensor), Sense::click());
                         let selected = self.selected.as_deref() == Some(s.id.as_str());
                         if ui.is_rect_visible(rect) {
-                            self.paint_sensor_row(ui, rect, s, &s.name, *depth, *open, zebra, selected, resp.hovered(), values_x, value_w, graph_w, &cols);
+                            self.paint_sensor_row(ui, rect, s, &s.name, *depth, *open, zebra, selected, resp.hovered(), &lay);
                         }
                         zebra = !zebra;
                         self.sensor_interactions(resp, s, *open, &mut actions);
                     }
                     Row::Fav { hw, s } => {
-                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_sensor), Sense::click());
-                        let selected = self.selected.as_deref() == Some(s.id.as_str());
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_sensor), Sense::click_and_drag());
+                        targets.favs.push((s.id.clone(), rect));
+                        let selected =
+                            self.selected.as_deref() == Some(s.id.as_str()) || dragging == Some(DragItem::Fav(s.id.clone()));
                         if ui.is_rect_visible(rect) {
                             let name = format!("{}  ›  {}", short_hw(&hw.name), s.name);
-                            self.paint_sensor_row(ui, rect, s, &name, 1, false, zebra, selected, resp.hovered(), values_x, value_w, graph_w, &cols);
+                            self.paint_sensor_row(ui, rect, s, &name, 1, false, zebra, selected, resp.hovered(), &lay);
+                        }
+                        if resp.drag_started() {
+                            new_drag = Some(RowDrag { item: DragItem::Fav(s.id.clone()), label: s.name.clone(), icon: ph::STAR, color: WARN });
                         }
                         zebra = !zebra;
-                        let resp = resp.on_hover_text(&hw.name);
+                        let resp = if self.row_drag.is_none() { resp.on_hover_text(format!("{}\nDrag to reorder favorites", hw.name)) } else { resp };
                         self.sensor_interactions(resp, s, false, &mut actions);
                     }
                 }
+                if let Some(b) = &block {
+                    targets.block_end.insert(b.clone(), ui.min_rect().bottom());
+                }
             }
             ui.add_space(16.0);
+
+            // Drop indicator + auto-scroll while dragging a row.
+            if let (Some(item), Some(p)) = (dragging.as_ref(), pointer) {
+                if let Some((slot, y, x0)) = targets.slot(item, p.y) {
+                    let x1 = ui.min_rect().left() + lay.total - 8.0;
+                    let painter = ui.painter();
+                    painter.hline(x0..=x1, y, Stroke::new(2.0, ACCENT));
+                    painter.circle_filled(pos2(x0, y), 3.5, ACCENT);
+                    drop = Some(slot);
+                }
+                let clip = ui.clip_rect();
+                if p.y < clip.top() + 30.0 {
+                    ui.scroll_with_delta(vec2(0.0, 12.0));
+                } else if p.y > clip.bottom() - 30.0 {
+                    ui.scroll_with_delta(vec2(0.0, -12.0));
+                }
+            }
         });
+
+        self.table_header(ui, hrect, &lay, out.state.clamped_offset().x);
+
+        if let Some(d) = new_drag {
+            self.row_drag = Some(d);
+        }
+        if let Some(d) = &self.row_drag {
+            ctx.request_repaint();
+            if let Some(p) = pointer {
+                egui::Area::new(Id::unique("row-drag-ghost"))
+                    .fixed_pos(p + vec2(16.0, 8.0))
+                    .order(egui::Order::Tooltip)
+                    .interactable(false)
+                    .show(&ctx, |ui| {
+                        Frame::NONE
+                            .fill(Color32::from_rgb(0x1E, 0x27, 0x38))
+                            .stroke(Stroke::new(1.0, ACCENT.linear_multiply(0.7)))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(d.icon).size(15.0).color(d.color));
+                                    ui.label(RichText::new(&d.label).font(font_sb(13.0)).color(TEXT));
+                                });
+                            });
+                    });
+            }
+            let released = ui.input(|i| i.pointer.any_released() || !i.pointer.any_down());
+            if released {
+                let item = self.row_drag.take().map(|d| d.item);
+                if let (Some(item), Some(slot)) = (item, drop) {
+                    self.apply_drop(item, slot, &snap);
+                }
+            }
+        }
+
         for a in actions {
             self.apply(a, &ctx);
         }
+    }
+
+    /// Sticky, interactive table header: drag a title to reorder, drag an edge to resize,
+    /// double-click an edge to auto-fit, right-click for the column menu.
+    fn table_header(&mut self, ui: &mut Ui, hrect: Rect, lay: &TableLayout, scroll_x: f32) {
+        let left = hrect.left() - scroll_x;
+        let cy = hrect.center().y;
+        let hf = font_sb(10.5);
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let base = ui.scope_id().with("table-header");
+
+        // Background catch-all for the context menu.
+        let bg = ui.interact(hrect, base.with("bg"), Sense::click());
+        bg.context_menu(|ui| self.columns_menu(ui));
+
+        let painter = ui.painter_at(hrect);
+        painter.text(pos2(left + 14.0, cy), Align2::LEFT_CENTER, "SENSOR", hf.clone(), TEXT_FAINT);
+
+        // Column titles (draggable)
+        for (id, x, w) in &lay.cols {
+            let cell = Rect::from_min_max(pos2(left + x, hrect.top()), pos2(left + x + w, hrect.bottom()));
+            // Keep clear of the resize handles at both edges so a drag is never ambiguous.
+            let vis = cell.shrink2(vec2(6.0, 0.0)).intersect(hrect);
+            if vis.width() <= 1.0 {
+                continue;
+            }
+            let resp = ui.interact(vis, base.with(("col", *id)), Sense::click_and_drag());
+            let active = self.col_drag == Some(*id);
+            if (resp.hovered() && self.col_drag.is_none()) || active {
+                painter.rect_filled(cell.shrink2(vec2(2.0, 3.0)), CornerRadius::same(5), HOVER);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            let color = if active { ACCENT } else { TEXT_FAINT };
+            if *id == ColumnId::Graph {
+                painter.text(pos2(cell.left() + 8.0, cy), Align2::LEFT_CENTER, id.header(), hf.clone(), color);
+            } else {
+                painter.text(pos2(cell.right() - 10.0, cy), Align2::RIGHT_CENTER, id.header(), hf.clone(), color);
+            }
+            if resp.drag_started() {
+                self.col_drag = Some(*id);
+            }
+            let resp = if self.col_drag.is_none() {
+                resp.on_hover_text("Drag to move the column  ·  drag its edge to resize  ·  double-click the edge to auto-fit  ·  right-click for options")
+            } else {
+                resp
+            };
+            resp.context_menu(|ui| self.columns_menu(ui));
+        }
+
+        // Resize handles: name column edge + every value column edge.
+        let mut edges: Vec<(Option<ColumnId>, f32)> = vec![(None, lay.name_w)];
+        for (id, x, w) in &lay.cols {
+            edges.push((Some(*id), x + w));
+        }
+        for (id, ex) in edges {
+            let x = left + ex;
+            let handle = Rect::from_center_size(pos2(x, cy), vec2(11.0, hrect.height()));
+            let vis = handle.intersect(hrect);
+            if vis.width() <= 1.0 {
+                continue;
+            }
+            let resp = ui.interact(vis, base.with(("edge", id)), Sense::click_and_drag());
+            let hot = resp.hovered() || resp.dragged();
+            if hot {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+            }
+            let yr = if hot { hrect.y_range() } else { egui::Rangef::new(hrect.top() + 7.0, hrect.bottom() - 7.0) };
+            painter.vline(x, yr, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { ACCENT } else { BORDER }));
+            if resp.dragged() {
+                let dx = resp.drag_delta().x;
+                let cols = &mut self.cfg.view.columns;
+                match id {
+                    None => {
+                        cols.fill = false;
+                        cols.name_width = (lay.name_w + dx).clamp(NAME_MIN_W, 1600.0).round();
+                    }
+                    Some(cid) => {
+                        let cur = cols.list.iter().find(|c| c.id == cid).map(|c| c.width).unwrap_or(100.0);
+                        cols.set_width(cid, cur + dx);
+                    }
+                }
+            }
+            if resp.double_clicked() {
+                self.auto_fit(id);
+            }
+            if resp.drag_stopped() || resp.double_clicked() {
+                self.mark_dirty();
+            }
+            if !resp.dragged() {
+                let _ = resp.on_hover_text("Drag to resize  ·  double-click to fit the content");
+            }
+        }
+
+        // Column being moved: insertion marker + ghost title.
+        if let Some(dragged) = self.col_drag {
+            ui.ctx().request_repaint();
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            let mut before: Option<ColumnId> = None;
+            if let Some(p) = pointer {
+                let mut marker = left + lay.total;
+                for (id, x, w) in &lay.cols {
+                    if *id == dragged {
+                        continue;
+                    }
+                    if p.x < left + x + w / 2.0 {
+                        before = Some(*id);
+                        marker = left + x;
+                        break;
+                    }
+                }
+                let top = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, base.with("ghost")));
+                top.vline(marker, egui::Rangef::new(hrect.top(), hrect.bottom() + 6.0), Stroke::new(2.5, ACCENT));
+                let g = top.layout_no_wrap(dragged.header().to_string(), hf.clone(), TEXT);
+                let r = Rect::from_center_size(pos2(p.x, cy), g.size() + vec2(18.0, 10.0));
+                top.rect_filled(r, CornerRadius::same(6), Color32::from_rgb(0x1E, 0x27, 0x38));
+                top.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+                top.galley(r.center() - g.size() / 2.0, g, TEXT);
+            }
+            if ui.input(|i| i.pointer.any_released() || !i.pointer.any_down()) {
+                if pointer.is_some() {
+                    self.cfg.view.columns.move_before(dragged, before);
+                }
+                self.col_drag = None;
+                self.mark_dirty();
+            }
+        }
+
+        painter.hline(hrect.left()..=(left + lay.total).min(hrect.right()), hrect.bottom() - 0.5, Stroke::new(1.0, BORDER));
+    }
+
+    fn columns_menu(&mut self, ui: &mut Ui) {
+        let before = self.cfg.view.columns.clone();
+        ui.label(RichText::new("Columns  ·  order & visibility").size(11.5).color(TEXT_DIM));
+        let ids: Vec<ColumnId> = self.cfg.view.columns.list.iter().map(|c| c.id).collect();
+        let n = ids.len();
+        egui::Grid::new("columns-menu-grid").num_columns(3).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
+            for (i, id) in ids.into_iter().enumerate() {
+                let cols = &mut self.cfg.view.columns;
+                if let Some(c) = cols.get_mut(id) {
+                    ui.checkbox(&mut c.visible, id.title());
+                }
+                if ui.add_enabled(i > 0, egui::Button::new(ph::ARROW_LEFT).small()).on_hover_text("Move left").clicked() {
+                    cols.shift(id, -1);
+                }
+                if ui.add_enabled(i + 1 < n, egui::Button::new(ph::ARROW_RIGHT).small()).on_hover_text("Move right").clicked() {
+                    cols.shift(id, 1);
+                }
+                ui.end_row();
+            }
+        });
+        ui.separator();
+        ui.checkbox(&mut self.cfg.view.columns.fill, "Stretch sensor column to window width");
+        if ui.button(format!("{}  Auto-fit all columns", ph::ARROWS_HORIZONTAL)).clicked() {
+            self.auto_fit(None);
+            for id in ColumnId::ALL {
+                self.auto_fit(Some(id));
+            }
+            ui.close();
+        }
+        if ui.button(format!("{}  Reset column layout", ph::ARROW_COUNTER_CLOCKWISE)).clicked() {
+            self.cfg.view.columns = crate::config::Columns::default();
+            ui.close();
+        }
+        ui.label(RichText::new("Tip: drag column titles to reorder, drag their edges to resize.").size(11.0).color(TEXT_FAINT));
+        if before != self.cfg.view.columns {
+            self.mark_dirty();
+        }
+    }
+
+    /// Fit a column (or the sensor-name column for `None`) to the widest content seen last frame.
+    fn auto_fit(&mut self, id: Option<ColumnId>) {
+        let cols = &mut self.cfg.view.columns;
+        match id {
+            None => {
+                if self.fit_last.name > 0.0 {
+                    cols.fill = false;
+                    cols.name_width = (self.fit_last.name + 18.0).clamp(NAME_MIN_W, 1600.0).round();
+                }
+            }
+            Some(ColumnId::Graph) => cols.set_width(ColumnId::Graph, ColumnId::Graph.default_width()),
+            Some(cid) => {
+                if let Some(w) = self.fit_last.cols.get(&cid) {
+                    cols.set_width(cid, w + 24.0);
+                }
+            }
+        }
+        self.mark_dirty();
+    }
+
+    fn apply_drop(&mut self, item: DragItem, slot: DropAt, snap: &Snapshot) {
+        let view = &mut self.cfg.view;
+        match (item, slot) {
+            (DragItem::Hw(id), DropAt::Hw(before)) => {
+                let mut order = sorted_hw_ids(view, snap);
+                order.retain(|x| *x != id);
+                let at = before.and_then(|b| order.iter().position(|x| *x == b)).unwrap_or(order.len());
+                order.insert(at, id);
+                view.hw_order = order;
+            }
+            (DragItem::Group(hw_id, kind), DropAt::Group(before)) => {
+                let mut order: Vec<SensorKind> = SensorKind::ALL.to_vec();
+                order.sort_by_key(|k| view.kind_rank(*k));
+                order.retain(|k| *k != kind);
+                let at = match before {
+                    Some(b) => order.iter().position(|k| *k == b).unwrap_or(order.len()),
+                    None => {
+                        // After the last type this device shows.
+                        let kinds: Vec<SensorKind> = snap
+                            .hardware
+                            .iter()
+                            .find(|h| h.id == hw_id)
+                            .map(|h| h.groups.iter().map(|g| g.kind).filter(|k| *k != kind && view.kinds.contains(k)).collect())
+                            .unwrap_or_default();
+                        order.iter().rposition(|k| kinds.contains(k)).map(|i| i + 1).unwrap_or(order.len())
+                    }
+                };
+                order.insert(at, kind);
+                view.kind_order = order;
+            }
+            (DragItem::Fav(id), DropAt::Fav(before)) => {
+                let favs = &mut self.cfg.favorites;
+                favs.retain(|x| *x != id);
+                let at = before.and_then(|b| favs.iter().position(|x| *x == b)).unwrap_or(favs.len());
+                favs.insert(at, id);
+            }
+            _ => return,
+        }
+        self.mark_dirty();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1130,10 +1602,7 @@ impl DMonitorApp {
         zebra: bool,
         selected: bool,
         hovered: bool,
-        values_x: f32,
-        value_w: f32,
-        graph_w: f32,
-        cols: &crate::config::Columns,
+        lay: &TableLayout,
     ) {
         let p = ui.painter();
         if selected {
@@ -1155,32 +1624,35 @@ impl DMonitorApp {
             p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, ph::STAR, font(11.0), WARN);
             x += 16.0;
         }
-        let name_rect = Rect::from_min_max(pos2(x, rect.top()), pos2(values_x - 6.0, rect.bottom()));
+        let name_rect = Rect::from_min_max(pos2(x, rect.top()), pos2(rect.left() + lay.name_w - 8.0, rect.bottom()));
         let galley = p.layout_no_wrap(name.to_string(), font(13.0), TEXT);
+        let mut fit = self.fit_cur.borrow_mut();
+        fit.name = fit.name.max(x - rect.left() + galley.size().x);
         p.with_clip_rect(name_rect).galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
 
         let f = self.cfg.fahrenheit;
-        let mut vals: Vec<(String, Color32, bool)> = vec![(
-            self.fmt(s, s.value),
-            s.value.map(|v| self.color_for(s, v)).unwrap_or(TEXT_FAINT),
-            true,
-        )];
-        if cols.min {
-            vals.push((self.fmt(s, s.stats.min), TEXT_DIM, false));
-        }
-        if cols.max {
-            vals.push((self.fmt(s, s.stats.max), TEXT_DIM, false));
-        }
-        if cols.avg {
-            vals.push((self.fmt(s, s.stats.avg), TEXT_DIM, false));
-        }
-        for (i, (t, c, strong)) in vals.into_iter().enumerate() {
-            let right = values_x + value_w * (i + 1) as f32 - 10.0;
-            p.text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, t, if strong { font_sb(13.0) } else { font(12.5) }, c);
-        }
-        if graph_w > 0.0 && s.stats.history.len() > 1 {
-            let g = Rect::from_min_max(pos2(rect.right() - graph_w + 8.0, rect.top() + 4.0), pos2(rect.right() - 12.0, rect.bottom() - 4.0));
-            sparkline(p, g, &s.stats.history, kind_color(s.kind), s.unit, f);
+        for (id, cx, cw) in &lay.cols {
+            let cell = Rect::from_min_size(pos2(rect.left() + cx, rect.top()), vec2(*cw, rect.height()));
+            let (text, color, strong) = match id {
+                ColumnId::Value => (self.fmt(s, s.value), s.value.map(|v| self.color_for(s, v)).unwrap_or(TEXT_FAINT), true),
+                ColumnId::Min => (self.fmt(s, s.stats.min), TEXT_DIM, false),
+                ColumnId::Max => (self.fmt(s, s.stats.max), TEXT_DIM, false),
+                ColumnId::Avg => (self.fmt(s, s.stats.avg), TEXT_DIM, false),
+                ColumnId::Graph => {
+                    if s.stats.history.len() > 1 {
+                        let g = Rect::from_min_max(pos2(cell.left() + 8.0, cell.top() + 4.0), pos2(cell.right() - 10.0, cell.bottom() - 4.0));
+                        if g.width() > 8.0 {
+                            sparkline(p, g, &s.stats.history, kind_color(s.kind), s.unit, f);
+                        }
+                    }
+                    continue;
+                }
+            };
+            let g = p.layout_no_wrap(text, if strong { font_sb(13.0) } else { font(12.5) }, color);
+            let e = fit.cols.entry(*id).or_insert(0.0);
+            *e = e.max(g.size().x);
+            let pos = pos2(cell.right() - 10.0 - g.size().x, rect.center().y - g.size().y / 2.0);
+            p.with_clip_rect(cell.shrink2(vec2(4.0, 0.0))).galley(pos, g, color);
         }
     }
 
@@ -1263,7 +1735,7 @@ impl DMonitorApp {
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, vec2(0.0, -60.0))
                 .show(ctx, |ui| {
-                    ui.label(RichText::new("Saves visible types, devices, expanded groups, hidden sensors and columns.").color(TEXT_DIM).size(12.0));
+                    ui.label(RichText::new("Saves visible types, devices, order, expanded groups, hidden sensors and the column layout.").color(TEXT_DIM).size(12.0));
                     ui.add_space(6.0);
                     let r = ui.add(egui::TextEdit::singleline(&mut d.name).hint_text("Template name, e.g. \"Gaming temps\"").desired_width(320.0));
                     if d.focus {
@@ -1468,6 +1940,17 @@ impl DMonitorApp {
                 self.mark_dirty();
             }
         });
+        let mut portable = crate::config::is_portable();
+        if ui
+            .checkbox(&mut portable, "Portable mode (keep settings in dmonitor.json next to the exe)")
+            .on_hover_text("Handy on a USB stick: the app then leaves nothing in %APPDATA%.")
+            .changed()
+        {
+            match self.cfg.set_portable(portable) {
+                Ok(()) => self.toast(if portable { "Portable mode on" } else { "Settings moved back to %APPDATA%" }, None, false),
+                Err(e) => self.toast(format!("Could not switch: {}", e), None, true),
+            }
+        }
         if ui.button(format!("{}  Open config folder", ph::FOLDER_OPEN)).clicked() {
             let d = crate::config::app_dir();
             let _ = std::fs::create_dir_all(&d);
