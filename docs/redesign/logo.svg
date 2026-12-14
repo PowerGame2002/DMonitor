@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- DMonitor logo: rounded app tile, gradient "D", heartbeat pulse with a live dot.
+       Vector twin of src/logo.rs (which renders the app/exe icons). -->
+  <defs>
+    <linearGradient id="tile" x1="8" y1="8" x2="248" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#141C2E"/>
+      <stop offset="1" stop-color="#20143A"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="60" y1="60" x2="200" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#A855F7"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#tile)"/>
+  <rect x="9.5" y="9.5" width="237" height="237" rx="56.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.086" stroke-width="3"/>
+  <path d="M76 64 H124 A64 64 0 0 1 124 192 H76 Z" fill="none" stroke="url(#accent)" stroke-width="26"
+        stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="30,128 92,128 108,96 128,164 148,104 162,128 214,128" fill="none" stroke="url(#tile)"
+            stroke-width="30" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="30,128 92,128 108,96 128,164 148,104 162,128 214,128" fill="none" stroke="#F1F5F9"
+            stroke-width="13" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="214" cy="128" r="13" fill="#22D3EE"/>
+</svg>
