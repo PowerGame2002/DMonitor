@@ -1,0 +1,92 @@
+//! Small Win32 helpers shared by providers and the UI.
+
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+/// Read a REG_SZ value from HKEY_LOCAL_MACHINE.
+pub fn reg_string(subkey: &str, value: &str) -> Option<String> {
+    let sk = HSTRING::from(subkey);
+    let vn = HSTRING::from(value);
+    let mut size: u32 = 0;
+    unsafe {
+        let r = RegGetValueW(HKEY_LOCAL_MACHINE, &sk, &vn, RRF_RT_REG_SZ, None, None, Some(&mut size));
+        if r.0 != 0 || size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; (size as usize) / 2 + 1];
+        let r = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            &sk,
+            &vn,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        );
+        if r.0 != 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let s = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+        (!s.is_empty()).then_some(s)
+    }
+}
+
+pub fn is_elevated() -> bool {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut elev = TOKEN_ELEVATION::default();
+        let mut ret = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elev as *mut _ as *mut _),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok && elev.TokenIsElevated != 0
+    }
+}
+
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".to_string())
+}
+
+pub fn wide(s: &str) -> HSTRING {
+    HSTRING::from(s)
+}
+
+#[allow(dead_code)]
+pub fn pcwstr(h: &HSTRING) -> PCWSTR {
+    PCWSTR(h.as_ptr())
+}
+
+/// Relaunch the current executable elevated (UAC prompt). Returns true if launched.
+pub fn restart_elevated() -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let exe = HSTRING::from(exe.as_os_str());
+    let verb = HSTRING::from("runas");
+    let r = unsafe { ShellExecuteW(None, &verb, &exe, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    r.0 as isize > 32
+}
+
+/// Open a folder (or select a file) in Explorer.
+pub fn reveal_in_explorer(path: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    let arg = if path.is_file() {
+        format!("/select,\"{}\"", path.display())
+    } else {
+        format!("\"{}\"", path.display())
+    };
+    let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
+}

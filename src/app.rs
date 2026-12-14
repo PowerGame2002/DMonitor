@@ -1,0 +1,1855 @@
+//! The DMonitor user interface.
+
+use crate::config::{default_templates, Config, Template, ViewState};
+use crate::model::*;
+use crate::monitor::{Command, Monitor, Snapshot};
+use crate::providers::win;
+use crate::snapshot::{self, SnapKind, SnapMeta, SnapRow};
+use crate::theme::{self, *};
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Id, Layout, Margin, Pos2, Rect, RichText, Sense,
+    Stroke, StrokeKind, TextureHandle, Ui,
+};
+use egui_phosphor::regular as ph;
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const FAV_KEY: &str = "__favorites";
+
+enum Row<'a> {
+    FavHeader { open: bool, count: usize },
+    Fav { hw: &'a Hardware, s: &'a Sensor },
+    Hw { hw: &'a Hardware, open: bool },
+    Group { hw: &'a Hardware, g: &'a SensorGroup, open: bool, count: usize },
+    Sensor { s: &'a Sensor, depth: u8, open: bool },
+}
+
+#[derive(Clone)]
+enum Action {
+    ToggleOpen(String, bool),
+    ToggleKindEverywhere(SensorKind, bool),
+    SoloKind(SensorKind),
+    HideKind(SensorKind),
+    HideHw(String),
+    SoloHw(String),
+    SetHwGroupsOpen(String, bool),
+    HideSensor(String),
+    ToggleFavorite(String),
+    Select(String),
+    CopyText(String),
+}
+
+struct Toast {
+    text: String,
+    path: Option<PathBuf>,
+    until: Instant,
+    error: bool,
+}
+
+struct SaveDialog {
+    name: String,
+    icon: &'static str,
+    focus: bool,
+}
+
+pub struct DMonitorApp {
+    cfg: Config,
+    monitor: Monitor,
+    snap: Arc<Snapshot>,
+    search: String,
+    selected: Option<String>,
+    logo: Option<TextureHandle>,
+    toast: Option<Toast>,
+    show_settings: bool,
+    save_dialog: Option<SaveDialog>,
+    rename: Option<(usize, String)>,
+    dirty: Option<Instant>,
+    elevated: bool,
+    computer: String,
+    focus_search: bool,
+    snap_tx: Sender<Result<PathBuf, String>>,
+    snap_rx: Receiver<Result<PathBuf, String>>,
+    snapping: bool,
+    log_started: Option<Instant>,
+    last_on_top: Option<bool>,
+}
+
+const TEMPLATE_ICONS: &[&str] = &[
+    ph::BOOKMARK_SIMPLE,
+    ph::THERMOMETER,
+    ph::FAN,
+    ph::LIGHTNING,
+    ph::GAUGE,
+    ph::CPU,
+    ph::GRAPHICS_CARD,
+    ph::HARD_DRIVES,
+    ph::BATTERY_HIGH,
+    ph::GAME_CONTROLLER,
+    ph::CAMERA,
+    ph::STAR,
+    ph::ROCKET,
+    ph::SNOWFLAKE,
+];
+
+impl DMonitorApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install(&cc.egui_ctx);
+        let cfg = Config::load();
+        let monitor = Monitor::start(cc.egui_ctx.clone(), Duration::from_millis(cfg.refresh_ms), cfg.nvml);
+        let pm = crate::logo::render(96, true);
+        let img = egui::ColorImage::from_rgba_unmultiplied([96, 96], &crate::logo::rgba(&pm));
+        let logo = Some(cc.egui_ctx.load_texture("logo", img, egui::TextureOptions::LINEAR));
+        let (snap_tx, snap_rx) = channel();
+        Self {
+            snap: monitor.snapshot(),
+            cfg,
+            monitor,
+            search: String::new(),
+            selected: None,
+            logo,
+            toast: None,
+            show_settings: false,
+            save_dialog: None,
+            rename: None,
+            dirty: None,
+            elevated: win::is_elevated(),
+            computer: win::computer_name(),
+            focus_search: false,
+            snap_tx,
+            snap_rx,
+            snapping: false,
+            log_started: None,
+            last_on_top: None,
+        }
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty = Some(Instant::now());
+    }
+
+    fn toast(&mut self, text: impl Into<String>, path: Option<PathBuf>, error: bool) {
+        self.toast = Some(Toast { text: text.into(), path, until: Instant::now() + Duration::from_secs(5), error });
+    }
+
+    fn active_template(&self) -> Option<&Template> {
+        let name = self.cfg.active_template.as_ref()?;
+        self.cfg.templates.iter().find(|t| &t.name == name)
+    }
+
+    fn is_modified(&self) -> bool {
+        self.active_template().map(|t| t.view != self.cfg.view).unwrap_or(false)
+    }
+
+    fn apply_template(&mut self, idx: usize) {
+        if let Some(t) = self.cfg.templates.get(idx) {
+            self.cfg.view = t.view.clone();
+            self.cfg.active_template = Some(t.name.clone());
+            self.mark_dirty();
+        }
+    }
+
+    // ------------------------------------------------------------ rows ----
+
+    fn build_rows<'a>(&self, snap: &'a Snapshot) -> Vec<Row<'a>> {
+        let view = &self.cfg.view;
+        let q = self.search.trim().to_lowercase();
+        let searching = !q.is_empty();
+        let mut rows = Vec::new();
+
+        if !self.cfg.favorites.is_empty() && !searching {
+            let favs: Vec<(&Hardware, &Sensor)> = self.cfg.favorites.iter().filter_map(|id| snap.find(id)).collect();
+            if !favs.is_empty() {
+                let open = view.open.get(FAV_KEY).copied().unwrap_or(true);
+                rows.push(Row::FavHeader { open, count: favs.len() });
+                if open {
+                    for (hw, s) in favs {
+                        rows.push(Row::Fav { hw, s });
+                    }
+                }
+            }
+        }
+
+        for hw in &snap.hardware {
+            if !view.hw_kinds.contains(&hw.kind) || view.hidden_hw.contains(&hw.id) {
+                continue;
+            }
+            let hw_match = searching && hw.name.to_lowercase().contains(&q);
+            let mut hw_rows = Vec::new();
+            for g in &hw.groups {
+                if !view.kinds.contains(&g.kind) {
+                    continue;
+                }
+                let g_match = hw_match || (searching && g.kind.label().to_lowercase().contains(&q));
+                let mut srows = Vec::new();
+                let mut count = 0;
+                for s in &g.sensors {
+                    if view.hidden_sensors.contains(&s.id) {
+                        continue;
+                    }
+                    let s_match = !searching || g_match || s.name.to_lowercase().contains(&q);
+                    let kids: Vec<&Sensor> = s
+                        .children
+                        .iter()
+                        .filter(|c| !view.hidden_sensors.contains(&c.id))
+                        .filter(|c| !searching || s_match || c.name.to_lowercase().contains(&q))
+                        .collect();
+                    if !s_match && kids.is_empty() {
+                        continue;
+                    }
+                    count += 1;
+                    let open = if searching && !s_match { true } else { view.is_sensor_open(&s.id) };
+                    srows.push(Row::Sensor { s, depth: 2, open: open && !s.children.is_empty() });
+                    if open {
+                        for c in kids {
+                            srows.push(Row::Sensor { s: c, depth: 3, open: false });
+                        }
+                    }
+                }
+                if srows.is_empty() {
+                    continue;
+                }
+                let open = searching || view.is_group_open(&hw.id, g.kind);
+                hw_rows.push(Row::Group { hw, g, open, count });
+                if open {
+                    hw_rows.extend(srows);
+                }
+            }
+            if hw_rows.is_empty() {
+                continue;
+            }
+            let open = searching || view.is_hw_open(&hw.id);
+            rows.push(Row::Hw { hw, open });
+            if open {
+                rows.extend(hw_rows);
+            }
+        }
+        rows
+    }
+
+    fn summary(&self, hw: &Hardware) -> String {
+        let f = self.cfg.fahrenheit;
+        let mut parts = Vec::new();
+        let first = |k: SensorKind| hw.groups.iter().find(|g| g.kind == k).and_then(|g| g.sensors.iter().find(|s| s.value.is_some()));
+        if let Some(g) = hw.groups.iter().find(|g| g.kind == SensorKind::Temperature) {
+            if let Some(max) = g.sensors.iter().filter_map(|s| s.value).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b)))) {
+                parts.push(Unit::Celsius.format_short(max, f));
+            }
+        }
+        match hw.kind {
+            HardwareKind::Battery => {
+                if let Some(s) = hw.groups.iter().flat_map(|g| &g.sensors).find(|s| s.id.ends_with("/charge")) {
+                    parts.push(s.unit.format_short(s.value.unwrap_or(0.0), f));
+                }
+            }
+            HardwareKind::Network => {
+                for s in hw.groups.iter().filter(|g| g.kind == SensorKind::Throughput).flat_map(|g| &g.sensors) {
+                    let arrow = if s.id.ends_with("/down") { "↓" } else { "↑" };
+                    parts.push(format!("{} {:.1}", arrow, s.value.unwrap_or(0.0)));
+                }
+                if !parts.is_empty() {
+                    let last = parts.len() - 1;
+                    parts[last].push_str(" Mbps");
+                }
+            }
+            HardwareKind::Storage => {
+                if let Some(s) = hw.groups.iter().flat_map(|g| &g.sensors).find(|s| s.id.ends_with("/health")) {
+                    parts.push(format!("Health {:.0}%", s.value.unwrap_or(0.0)));
+                }
+            }
+            _ => {
+                if let Some(s) = first(SensorKind::Utilization) {
+                    parts.push(s.unit.format_short(s.value.unwrap_or(0.0), f));
+                }
+                if let Some(s) = first(SensorKind::Clock) {
+                    if hw.kind == HardwareKind::Cpu {
+                        parts.push(s.unit.format_short(s.value.unwrap_or(0.0), f));
+                    }
+                }
+                if let Some(s) = first(SensorKind::Power) {
+                    parts.push(s.unit.format_short(s.value.unwrap_or(0.0), f));
+                }
+                if let Some(s) = first(SensorKind::Fan) {
+                    parts.push(s.unit.format_short(s.value.unwrap_or(0.0), f));
+                }
+            }
+        }
+        parts.join("  ·  ")
+    }
+
+    fn fmt(&self, s: &Sensor, v: Option<f64>) -> String {
+        match v {
+            Some(v) => s.unit.format(v, self.cfg.fahrenheit),
+            None => "—".to_string(),
+        }
+    }
+
+    fn color_for(&self, s: &Sensor, v: f64) -> Color32 {
+        if !self.cfg.color_values {
+            return TEXT;
+        }
+        if s.kind == SensorKind::Performance && s.id.ends_with("/idle") {
+            return TEXT_DIM;
+        }
+        value_color(s.kind, v, self.cfg.warn_temp, self.cfg.hot_temp)
+    }
+
+    // ------------------------------------------------------- actions ----
+
+    fn apply(&mut self, a: Action, ctx: &egui::Context) {
+        let v = &mut self.cfg.view;
+        match a {
+            Action::ToggleOpen(key, open) => {
+                v.open.insert(key, open);
+            }
+            Action::ToggleKindEverywhere(k, open) => {
+                v.set_kind_open(k, open);
+                v.kinds.insert(k);
+            }
+            Action::SoloKind(k) => {
+                v.kinds = [k].into_iter().collect();
+                v.set_kind_open(k, true);
+            }
+            Action::HideKind(k) => {
+                v.kinds.remove(&k);
+            }
+            Action::HideHw(id) => {
+                v.hidden_hw.insert(id);
+            }
+            Action::SoloHw(id) => {
+                for hw in &self.snap.hardware {
+                    if hw.id != id {
+                        v.hidden_hw.insert(hw.id.clone());
+                    }
+                }
+                v.hidden_hw.remove(&id);
+                v.open.insert(id, true);
+            }
+            Action::SetHwGroupsOpen(id, open) => {
+                v.open.insert(id.clone(), true);
+                if let Some(hw) = self.snap.hardware.iter().find(|h| h.id == id) {
+                    for g in &hw.groups {
+                        v.open.insert(hw.group_key(g.kind), open);
+                    }
+                }
+            }
+            Action::HideSensor(id) => {
+                v.hidden_sensors.insert(id);
+            }
+            Action::ToggleFavorite(id) => {
+                if let Some(i) = self.cfg.favorites.iter().position(|f| *f == id) {
+                    self.cfg.favorites.remove(i);
+                } else {
+                    self.cfg.favorites.push(id);
+                }
+            }
+            Action::Select(id) => {
+                self.selected = if self.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                return;
+            }
+            Action::CopyText(t) => {
+                ctx.copy_text(t);
+                self.toast("Copied to clipboard", None, false);
+                return;
+            }
+        }
+        self.mark_dirty();
+    }
+
+    fn toggle_logging(&mut self) {
+        if self.snap.logging.is_some() || self.log_started.is_some() {
+            self.monitor.send(Command::StopLog);
+            self.log_started = None;
+            self.toast("Logging stopped", None, false);
+        } else {
+            let name = format!("DMonitor_{}.csv", chrono::Local::now().format("%Y-%m-%d_%H-%M-%S"));
+            let path = self.cfg.log_dir().join(name);
+            self.monitor.send(Command::StartLog(path.clone()));
+            self.log_started = Some(Instant::now());
+            self.toast(format!("Logging to {}", path.display()), Some(path), false);
+        }
+    }
+
+    fn snapshot_rows(&self, snap: &Snapshot) -> Vec<SnapRow> {
+        let rows = self.build_rows(snap);
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        let mut out = Vec::new();
+        for r in rows {
+            match r {
+                Row::FavHeader { .. } => out.push(SnapRow {
+                    kind: SnapKind::Hardware { icon: first_char(ph::STAR), color: rgb(WARN) },
+                    depth: 0,
+                    name: "Favorites".into(),
+                    value: String::new(),
+                    min: String::new(),
+                    max: String::new(),
+                    avg: String::new(),
+                    value_color: rgb(TEXT),
+                    history: Vec::new(),
+                    graph_color: rgb(TEXT),
+                    summary: String::new(),
+                }),
+                Row::Hw { hw, .. } => out.push(SnapRow {
+                    kind: SnapKind::Hardware { icon: first_char(hw_icon(hw.kind)), color: rgb(hw_color(hw.kind)) },
+                    depth: 0,
+                    name: hw.name.clone(),
+                    value: String::new(),
+                    min: String::new(),
+                    max: String::new(),
+                    avg: String::new(),
+                    value_color: rgb(TEXT),
+                    history: Vec::new(),
+                    graph_color: rgb(TEXT),
+                    summary: if self.cfg.show_summaries { self.summary(hw) } else { String::new() },
+                }),
+                Row::Group { g, .. } => out.push(SnapRow {
+                    kind: SnapKind::Group { icon: first_char(kind_icon(g.kind)), color: rgb(kind_color(g.kind)) },
+                    depth: 1,
+                    name: g.kind.label().into(),
+                    value: String::new(),
+                    min: String::new(),
+                    max: String::new(),
+                    avg: String::new(),
+                    value_color: rgb(TEXT),
+                    history: Vec::new(),
+                    graph_color: rgb(TEXT),
+                    summary: String::new(),
+                }),
+                Row::Sensor { s, depth, .. } => out.push(self.snap_sensor(s, s.name.clone(), depth)),
+                Row::Fav { hw, s } => out.push(self.snap_sensor(s, format!("{}  ›  {}", short_hw(&hw.name), s.name), 1)),
+            }
+        }
+        out
+    }
+
+    fn snap_sensor(&self, s: &Sensor, name: String, depth: u8) -> SnapRow {
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        let disp: Vec<f32> = s.stats.history.iter().map(|v| s.unit.display_value(*v as f64, self.cfg.fahrenheit) as f32).collect();
+        SnapRow {
+            kind: SnapKind::Sensor,
+            depth,
+            name,
+            value: self.fmt(s, s.value),
+            min: self.fmt(s, s.stats.min),
+            max: self.fmt(s, s.stats.max),
+            avg: self.fmt(s, s.stats.avg),
+            value_color: rgb(s.value.map(|v| self.color_for(s, v)).unwrap_or(TEXT_DIM)),
+            history: disp,
+            graph_color: rgb(kind_color(s.kind)),
+            summary: String::new(),
+        }
+    }
+
+    fn take_snapshot(&mut self) {
+        if self.snapping {
+            return;
+        }
+        let snap = self.snap.clone();
+        let rows = self.snapshot_rows(&snap);
+        if rows.is_empty() {
+            self.toast("Nothing visible to capture", None, true);
+            return;
+        }
+        let tname = self.cfg.active_template.clone().unwrap_or_else(|| "Custom".into());
+        let shown = if self.is_modified() { format!("{} (modified)", tname) } else { tname.clone() };
+        let meta = SnapMeta {
+            title: "DMonitor".into(),
+            subtitle: format!("{}   ·   {}   ·   {}", self.computer, snap.time.format("%Y-%m-%d  %H:%M:%S"), shown),
+            columns: self.cfg.view.columns.clone(),
+        };
+        let dir = self.cfg.snapshot_dir();
+        let clip = self.cfg.snapshot_clipboard;
+        let scale = self.cfg.snapshot_scale;
+        let tx = self.snap_tx.clone();
+        let safe: String = tname.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+        let file = dir.join(format!("DMonitor_{}_{}.png", safe, snap.time.format("%Y-%m-%d_%H-%M-%S")));
+        self.snapping = true;
+        std::thread::spawn(move || {
+            let res = std::panic::catch_unwind(move || -> Result<PathBuf, String> {
+                let img = snapshot::render(&rows, &meta, scale).ok_or("render failed")?;
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                img.save(&file).map_err(|e| e.to_string())?;
+                if clip {
+                    if let Ok(mut cb) = arboard::Clipboard::new() {
+                        let _ = cb.set_image(arboard::ImageData {
+                            width: img.width() as usize,
+                            height: img.height() as usize,
+                            bytes: std::borrow::Cow::Owned(img.into_raw()),
+                        });
+                    }
+                }
+                Ok(file)
+            })
+            .unwrap_or_else(|_| Err("renderer crashed".into()));
+            let _ = tx.send(res);
+        });
+    }
+
+    fn copy_as_text(&mut self, ctx: &egui::Context) {
+        let snap = self.snap.clone();
+        let rows = self.build_rows(&snap);
+        let mut out = format!("DMonitor  —  {}  —  {}\n", self.computer, snap.time.format("%Y-%m-%d %H:%M:%S"));
+        out.push_str("Sensor\tValue\tMin\tMax\n");
+        for r in rows {
+            match r {
+                Row::FavHeader { .. } => out.push_str("★ Favorites\n"),
+                Row::Fav { hw, s } => out.push_str(&format!(
+                    "  {} › {}\t{}\t{}\t{}\n",
+                    short_hw(&hw.name),
+                    s.name,
+                    self.fmt(s, s.value),
+                    self.fmt(s, s.stats.min),
+                    self.fmt(s, s.stats.max)
+                )),
+                Row::Hw { hw, .. } => out.push_str(&format!("\n{}\n", hw.name)),
+                Row::Group { g, .. } => out.push_str(&format!("  {}\n", g.kind.label())),
+                Row::Sensor { s, depth, .. } => out.push_str(&format!(
+                    "{}{}\t{}\t{}\t{}\n",
+                    "  ".repeat(depth as usize),
+                    s.name,
+                    self.fmt(s, s.value),
+                    self.fmt(s, s.stats.min),
+                    self.fmt(s, s.stats.max)
+                )),
+            }
+        }
+        ctx.copy_text(out);
+        self.toast("Visible sensors copied as text", None, false);
+    }
+
+    // ----------------------------------------------------- shortcuts ----
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::Key;
+        let (f5, snap, copy, find, esc, reset, expand, collapse, tpl) = ctx.input(|i| {
+            let cmd = i.modifiers.command;
+            let mut tpl = None;
+            let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+            for (n, k) in keys.iter().enumerate() {
+                if cmd && i.key_pressed(*k) {
+                    tpl = Some(n);
+                }
+            }
+            (
+                i.key_pressed(Key::F5),
+                i.key_pressed(Key::F12) || (cmd && i.key_pressed(Key::S)),
+                cmd && i.modifiers.shift && i.key_pressed(Key::C),
+                cmd && i.key_pressed(Key::F),
+                i.key_pressed(Key::Escape),
+                cmd && i.key_pressed(Key::R),
+                cmd && !i.modifiers.shift && i.key_pressed(Key::E),
+                cmd && i.modifiers.shift && i.key_pressed(Key::E),
+                tpl,
+            )
+        });
+        if f5 {
+            self.toggle_logging();
+        }
+        if snap {
+            self.take_snapshot();
+        }
+        if copy {
+            self.copy_as_text(ctx);
+        }
+        if find {
+            self.focus_search = true;
+        }
+        if esc {
+            if !self.search.is_empty() {
+                self.search.clear();
+            } else {
+                self.selected = None;
+            }
+        }
+        if reset {
+            self.monitor.send(Command::ResetStats);
+            self.toast("Min / Max / Avg reset", None, false);
+        }
+        if expand {
+            self.cfg.view.set_all_open(true);
+            self.mark_dirty();
+        }
+        if collapse {
+            self.cfg.view.set_all_open(false);
+            self.mark_dirty();
+        }
+        if let Some(n) = tpl {
+            self.apply_template(n);
+        }
+    }
+
+    // --------------------------------------------------------- header ----
+
+    fn header(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if let Some(t) = &self.logo {
+                ui.add(egui::Image::new(t).fit_to_exact_size(vec2(30.0, 30.0)));
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new("DMonitor").font(font_sb(17.0)).color(TEXT));
+                ui.label(RichText::new(&self.computer).size(11.5).color(TEXT_FAINT));
+            });
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if icon_button(ui, ph::GEAR_SIX, "Settings", false).clicked() {
+                    self.show_settings = !self.show_settings;
+                }
+                let on_top = self.cfg.always_on_top;
+                if icon_button(ui, ph::PUSH_PIN, if on_top { "Always on top: ON" } else { "Always on top: OFF" }, on_top).clicked() {
+                    self.cfg.always_on_top = !on_top;
+                    self.mark_dirty();
+                }
+                let cols = &mut self.cfg.view.columns;
+                let before = cols.clone();
+                ui.menu_button(RichText::new(ph::TABLE).size(17.0), |ui| {
+                    ui.label(RichText::new("Columns").color(TEXT_DIM).size(11.5));
+                    ui.checkbox(&mut cols.min, "Min");
+                    ui.checkbox(&mut cols.max, "Max");
+                    ui.checkbox(&mut cols.avg, "Average");
+                    ui.checkbox(&mut cols.graph, "History graph");
+                })
+                .response
+                .on_hover_text("Columns");
+                if before != self.cfg.view.columns {
+                    self.mark_dirty();
+                }
+                if icon_button(ui, ph::ARROW_COUNTER_CLOCKWISE, "Reset Min / Max / Avg  (Ctrl+R)", false).clicked() {
+                    self.monitor.send(Command::ResetStats);
+                    self.toast("Min / Max / Avg reset", None, false);
+                }
+                let logging = self.snap.logging.is_some() || self.log_started.is_some();
+                let rec = ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(format!("{}  {}", ph::RECORD, if logging { "REC" } else { "Log" }))
+                                .color(if logging { Color32::WHITE } else { TEXT })
+                                .size(13.0),
+                        )
+                        .fill(if logging { RECORD.linear_multiply(0.85) } else { ui.visuals().widgets.inactive.weak_bg_fill })
+                        .min_size(vec2(0.0, 30.0)),
+                    )
+                    .on_hover_text("Log all sensors to CSV  (F5)");
+                if rec.clicked() {
+                    self.toggle_logging();
+                }
+                if icon_button(ui, ph::CLIPBOARD_TEXT, "Copy visible sensors as text  (Ctrl+Shift+C)", false).clicked() {
+                    self.copy_as_text(&ctx);
+                }
+                let snap_btn = ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(format!("{}  Snapshot", ph::CAMERA)).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(13.0)),
+                        )
+                        .fill(if self.snapping { ACCENT.linear_multiply(0.6) } else { ACCENT })
+                        .stroke(Stroke::NONE)
+                        .min_size(vec2(0.0, 30.0)),
+                    )
+                    .on_hover_text("Save the visible sensors as a PNG and copy it to the clipboard  (Ctrl+S / F12)");
+                if snap_btn.clicked() {
+                    self.take_snapshot();
+                }
+                ui.add_space(6.0);
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text(format!("{}  Search sensors…  (Ctrl+F)", ph::MAGNIFYING_GLASS))
+                        .desired_width(240.0)
+                        .margin(Margin::symmetric(10, 6)),
+                );
+                if self.focus_search {
+                    search.request_focus();
+                    self.focus_search = false;
+                }
+            });
+        });
+    }
+
+    fn templates_bar(&mut self, ui: &mut Ui) {
+        let modified = self.is_modified();
+        let mut apply: Option<usize> = None;
+        let mut delete: Option<usize> = None;
+        let mut update: Option<usize> = None;
+        let mut startup: Option<Option<String>> = None;
+        let mut move_by: Option<(usize, isize)> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            ui.label(RichText::new("TEMPLATES").size(10.5).color(TEXT_FAINT).font(font_sb(10.5)));
+            ui.add_space(2.0);
+            for (i, t) in self.cfg.templates.iter().enumerate() {
+                let active = self.cfg.active_template.as_deref() == Some(t.name.as_str());
+                let label = if active && modified { format!("{}  {}  •", t.icon, t.name) } else { format!("{}  {}", t.icon, t.name) };
+                let is_startup = self.cfg.startup_template.as_deref() == Some(t.name.as_str());
+                let resp = pill(ui, &label, active, ACCENT);
+                let resp = resp.on_hover_text(format!(
+                    "{}{}\nClick to apply{}  ·  Right-click for options",
+                    t.name,
+                    if is_startup { "  (startup)" } else { "" },
+                    if i < 9 { format!("  ·  Ctrl+{}", i + 1) } else { String::new() }
+                ));
+                if resp.clicked() {
+                    apply = Some(i);
+                }
+                resp.context_menu(|ui| {
+                    if ui.button(format!("{}  Update with current view", ph::FLOPPY_DISK)).clicked() {
+                        update = Some(i);
+                        ui.close();
+                    }
+                    if ui.button(format!("{}  Rename…", ph::PENCIL_SIMPLE)).clicked() {
+                        self.rename = Some((i, t.name.clone()));
+                        ui.close();
+                    }
+                    let label = if is_startup { format!("{}  Unset startup template", ph::CHECK) } else { format!("{}  Open on startup", ph::ROCKET) };
+                    if ui.button(label).clicked() {
+                        startup = Some(if is_startup { None } else { Some(t.name.clone()) });
+                        ui.close();
+                    }
+                    ui.separator();
+                    if i > 0 && ui.button(format!("{}  Move left", ph::CARET_LEFT)).clicked() {
+                        move_by = Some((i, -1));
+                        ui.close();
+                    }
+                    if i + 1 < self.cfg.templates.len() && ui.button(format!("{}  Move right", ph::CARET_RIGHT)).clicked() {
+                        move_by = Some((i, 1));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button(RichText::new(format!("{}  Delete", ph::TRASH)).color(HOT)).clicked() {
+                        delete = Some(i);
+                        ui.close();
+                    }
+                });
+            }
+            if modified {
+                if let Some(i) = self.cfg.active_template.as_ref().and_then(|n| self.cfg.templates.iter().position(|t| &t.name == n)) {
+                    if small_button(ui, ph::FLOPPY_DISK, "Save: overwrite the active template with the current view").clicked() {
+                        update = Some(i);
+                    }
+                    if small_button(ui, ph::ARROW_U_UP_LEFT, "Revert: discard view changes").clicked() {
+                        apply = Some(i);
+                    }
+                }
+            }
+            if small_button(ui, &format!("{} New", ph::PLUS), "Save the current view as a new template").clicked() {
+                self.save_dialog = Some(SaveDialog { name: String::new(), icon: ph::BOOKMARK_SIMPLE, focus: true });
+            }
+        });
+        if let Some(i) = update {
+            self.cfg.templates[i].view = self.cfg.view.clone();
+            let name = self.cfg.templates[i].name.clone();
+            self.cfg.active_template = Some(name.clone());
+            self.toast(format!("Template \"{}\" updated", name), None, false);
+            self.mark_dirty();
+        }
+        if let Some(i) = apply {
+            self.apply_template(i);
+        }
+        if let Some(s) = startup {
+            self.cfg.startup_template = s;
+            self.mark_dirty();
+        }
+        if let Some((i, d)) = move_by {
+            let j = (i as isize + d) as usize;
+            self.cfg.templates.swap(i, j);
+            self.mark_dirty();
+        }
+        if let Some(i) = delete {
+            let t = self.cfg.templates.remove(i);
+            if self.cfg.active_template.as_deref() == Some(t.name.as_str()) {
+                self.cfg.active_template = None;
+            }
+            if self.cfg.startup_template.as_deref() == Some(t.name.as_str()) {
+                self.cfg.startup_template = None;
+            }
+            self.toast(format!("Template \"{}\" deleted", t.name), None, false);
+            self.mark_dirty();
+        }
+    }
+
+    fn filter_bar(&mut self, ui: &mut Ui) {
+        let snap = self.snap.clone();
+        let mut counts: Vec<(SensorKind, usize)> = Vec::new();
+        for k in SensorKind::ALL {
+            let n: usize = snap
+                .hardware
+                .iter()
+                .filter(|h| self.cfg.view.hw_kinds.contains(&h.kind) && !self.cfg.view.hidden_hw.contains(&h.id))
+                .flat_map(|h| h.groups.iter())
+                .filter(|g| g.kind == k)
+                .map(|g| g.sensors.len())
+                .sum();
+            if n > 0 {
+                counts.push((k, n));
+            }
+        }
+        let mut actions = Vec::new();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5.0, 6.0);
+            ui.label(RichText::new("TYPES").font(font_sb(10.5)).color(TEXT_FAINT));
+            ui.add_space(2.0);
+            let all_on = counts.iter().all(|(k, _)| self.cfg.view.kinds.contains(k));
+            if pill(ui, "All", all_on, ACCENT).on_hover_text("Show every sensor type").clicked() {
+                self.cfg.view.kinds = SensorKind::ALL.into_iter().collect();
+                self.mark_dirty();
+            }
+            for (k, n) in &counts {
+                let on = self.cfg.view.kinds.contains(k);
+                let label = format!("{}  {}  {}", kind_icon(*k), k.short(), n);
+                let resp = pill(ui, &label, on, kind_color(*k)).on_hover_text(format!(
+                    "{}\nClick: show / hide\nShift or Ctrl + click: show ONLY {} (expanded in every device)\nRight-click: more",
+                    k.label(),
+                    k.label().to_lowercase()
+                ));
+                let mods = ui.input(|i| i.modifiers);
+                if resp.clicked() {
+                    if mods.shift || mods.command {
+                        actions.push(Action::SoloKind(*k));
+                    } else if on {
+                        actions.push(Action::HideKind(*k));
+                    } else {
+                        actions.push(Action::ToggleKindEverywhere(*k, true));
+                    }
+                }
+                if resp.double_clicked() {
+                    actions.push(Action::SoloKind(*k));
+                }
+                resp.context_menu(|ui| {
+                    if ui.button(format!("{}  Show only {}", ph::FUNNEL, k.label())).clicked() {
+                        actions.push(Action::SoloKind(*k));
+                        ui.close();
+                    }
+                    if ui.button(format!("{}  Expand {} in every device", ph::ARROWS_OUT_SIMPLE, k.label())).clicked() {
+                        actions.push(Action::ToggleKindEverywhere(*k, true));
+                        ui.close();
+                    }
+                    if ui.button(format!("{}  Collapse {} in every device", ph::ARROWS_IN_SIMPLE, k.label())).clicked() {
+                        actions.push(Action::ToggleKindEverywhere(*k, false));
+                        ui.close();
+                    }
+                    if on && ui.button(format!("{}  Hide {}", ph::EYE_SLASH, k.label())).clicked() {
+                        actions.push(Action::HideKind(*k));
+                        ui.close();
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            ui.separator();
+            // Devices menu
+            let view = &mut self.cfg.view;
+            let before = (view.hw_kinds.clone(), view.hidden_hw.clone());
+            ui.menu_button(format!("{}  Devices", ph::DESKTOP_TOWER), |ui| {
+                ui.label(RichText::new("Categories").size(11.0).color(TEXT_FAINT));
+                for hk in HardwareKind::ALL {
+                    if !snap.hardware.iter().any(|h| h.kind == hk) {
+                        continue;
+                    }
+                    let mut on = view.hw_kinds.contains(&hk);
+                    if ui.checkbox(&mut on, format!("{}  {}", hw_icon(hk), hk.label())).changed() {
+                        if on {
+                            view.hw_kinds.insert(hk);
+                        } else {
+                            view.hw_kinds.remove(&hk);
+                        }
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new("Devices").size(11.0).color(TEXT_FAINT));
+                for hw in &snap.hardware {
+                    let mut on = !view.hidden_hw.contains(&hw.id);
+                    if ui.checkbox(&mut on, format!("{}  {}", hw_icon(hw.kind), hw.name)).changed() {
+                        if on {
+                            view.hidden_hw.remove(&hw.id);
+                        } else {
+                            view.hidden_hw.insert(hw.id.clone());
+                        }
+                    }
+                }
+            });
+            if before != (view.hw_kinds.clone(), view.hidden_hw.clone()) {
+                self.mark_dirty();
+            }
+            if icon_button(ui, ph::ARROWS_OUT_SIMPLE, "Expand everything  (Ctrl+E)", false).clicked() {
+                self.cfg.view.set_all_open(true);
+                self.mark_dirty();
+            }
+            if icon_button(ui, ph::ARROWS_IN_SIMPLE, "Collapse all groups  (Ctrl+Shift+E)", false).clicked() {
+                self.cfg.view.set_all_open(false);
+                self.mark_dirty();
+            }
+            let hidden = self.cfg.view.hidden_sensors.len() + self.cfg.view.hidden_hw.len();
+            if hidden > 0 && small_button(ui, &format!("{}  {} hidden · show", ph::EYE, hidden), "Unhide all hidden devices and sensors").clicked() {
+                self.cfg.view.hidden_sensors.clear();
+                self.cfg.view.hidden_hw.clear();
+                self.mark_dirty();
+            }
+        });
+        let ctx = ui.ctx().clone();
+        for a in actions {
+            self.apply(a, &ctx);
+        }
+    }
+
+    // ----------------------------------------------------------- tree ----
+
+    fn tree(&mut self, ui: &mut Ui) {
+        let snap = self.snap.clone();
+        let ctx = ui.ctx().clone();
+        let cols = self.cfg.view.columns.clone();
+        let compact = self.cfg.compact;
+        let (h_hw, h_group, h_sensor) = if compact { (28.0, 22.0, 20.0) } else { (32.0, 25.0, 23.0) };
+        let value_w = 104.0;
+        let graph_w = if cols.graph { 150.0 } else { 0.0 };
+        let mut ncols = 1;
+        for c in [cols.min, cols.max, cols.avg] {
+            if c {
+                ncols += 1;
+            }
+        }
+
+        if snap.tick == 0 {
+            ui.centered_and_justified(|ui| {
+                ui.label(RichText::new(format!("{}  Reading sensors…", ph::SPINNER)).size(16.0).color(TEXT_DIM));
+            });
+            return;
+        }
+
+        let rows = self.build_rows(&snap);
+        let full = ui.available_rect_before_wrap();
+        let width = full.width();
+        let values_x = full.right() - graph_w - value_w * ncols as f32 - 10.0;
+
+        // Sticky column header
+        let (hrect, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
+        let p = ui.painter();
+        let hf = font_sb(10.5);
+        p.text(pos2(hrect.left() + 14.0, hrect.center().y), Align2::LEFT_CENTER, "SENSOR", hf.clone(), TEXT_FAINT);
+        let mut labels = vec!["VALUE"];
+        if cols.min {
+            labels.push("MIN");
+        }
+        if cols.max {
+            labels.push("MAX");
+        }
+        if cols.avg {
+            labels.push("AVG");
+        }
+        for (i, l) in labels.iter().enumerate() {
+            let right = values_x + value_w * (i + 1) as f32 - 10.0;
+            p.text(pos2(right, hrect.center().y), Align2::RIGHT_CENTER, l, hf.clone(), TEXT_FAINT);
+        }
+        if cols.graph {
+            p.text(pos2(full.right() - graph_w + 8.0, hrect.center().y), Align2::LEFT_CENTER, "HISTORY", hf.clone(), TEXT_FAINT);
+        }
+        p.hline(hrect.x_range(), hrect.bottom() - 0.5, Stroke::new(1.0, BORDER));
+
+        if rows.is_empty() {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(format!("{}  No sensors match the current view", ph::FUNNEL)).size(15.0).color(TEXT_DIM));
+                ui.add_space(6.0);
+                if ui.button("Reset view").clicked() {
+                    self.cfg.view = ViewState::default();
+                    self.search.clear();
+                    self.mark_dirty();
+                }
+            });
+            return;
+        }
+
+        let mut actions: Vec<Action> = Vec::new();
+        let shift = ui.input(|i| i.modifiers.shift);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let w = ui.available_width();
+            let mut zebra = false;
+            for row in &rows {
+                match row {
+                    Row::FavHeader { open, count } => {
+                        ui.add_space(4.0);
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_hw), Sense::click());
+                        if ui.is_rect_visible(rect) {
+                            let p = ui.painter();
+                            let fill = if resp.hovered() { HOVER } else { HW_ROW };
+                            p.rect_filled(rect, CornerRadius::same(7), fill);
+                            p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::same(2), WARN);
+                            caret(p, rect.left() + 12.0, rect.center().y, *open);
+                            p.text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, ph::STAR, font(16.0), WARN);
+                            p.text(pos2(rect.left() + 52.0, rect.center().y), Align2::LEFT_CENTER, "Favorites", font_sb(14.0), TEXT);
+                            p.text(
+                                pos2(rect.right() - 12.0, rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                format!("{} pinned", count),
+                                font(12.0),
+                                TEXT_FAINT,
+                            );
+                        }
+                        if resp.clicked() {
+                            actions.push(Action::ToggleOpen(FAV_KEY.into(), !open));
+                        }
+                        zebra = false;
+                    }
+                    Row::Hw { hw, open } => {
+                        ui.add_space(4.0);
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_hw), Sense::click());
+                        if ui.is_rect_visible(rect) {
+                            let p = ui.painter();
+                            let c = hw_color(hw.kind);
+                            p.rect_filled(rect, CornerRadius::same(7), if resp.hovered() { HOVER } else { HW_ROW });
+                            p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::same(2), c);
+                            caret(p, rect.left() + 12.0, rect.center().y, *open);
+                            p.text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, hw_icon(hw.kind), font(17.0), c);
+                            let name_rect = Rect::from_min_max(pos2(rect.left() + 54.0, rect.top()), pos2(values_x + value_w, rect.bottom()));
+                            let galley = p.layout_no_wrap(hw.name.clone(), font_sb(14.0), TEXT);
+                            p.with_clip_rect(name_rect).galley(pos2(name_rect.left(), rect.center().y - galley.size().y / 2.0), galley, TEXT);
+                            if self.cfg.show_summaries {
+                                let s = self.summary(hw);
+                                p.text(pos2(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, s, font(12.5), TEXT_DIM);
+                            }
+                        }
+                        let resp = match &hw.tooltip {
+                            Some(t) => resp.on_hover_text(format!("{}\n{}", hw.name, t)),
+                            None => resp,
+                        };
+                        if resp.clicked() {
+                            actions.push(Action::ToggleOpen(hw.id.clone(), !open));
+                        }
+                        resp.context_menu(|ui| {
+                            if ui.button(format!("{}  Expand all groups", ph::ARROWS_OUT_SIMPLE)).clicked() {
+                                actions.push(Action::SetHwGroupsOpen(hw.id.clone(), true));
+                                ui.close();
+                            }
+                            if ui.button(format!("{}  Collapse all groups", ph::ARROWS_IN_SIMPLE)).clicked() {
+                                actions.push(Action::SetHwGroupsOpen(hw.id.clone(), false));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button(format!("{}  Show only this device", ph::FUNNEL)).clicked() {
+                                actions.push(Action::SoloHw(hw.id.clone()));
+                                ui.close();
+                            }
+                            if ui.button(format!("{}  Hide device", ph::EYE_SLASH)).clicked() {
+                                actions.push(Action::HideHw(hw.id.clone()));
+                                ui.close();
+                            }
+                            if ui.button(format!("{}  Copy name", ph::COPY)).clicked() {
+                                actions.push(Action::CopyText(hw.name.clone()));
+                                ui.close();
+                            }
+                        });
+                        ui.add_space(2.0);
+                        zebra = false;
+                    }
+                    Row::Group { hw, g, open, count } => {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_group), Sense::click());
+                        if ui.is_rect_visible(rect) {
+                            let p = ui.painter();
+                            if resp.hovered() {
+                                p.rect_filled(rect, CornerRadius::same(5), HOVER);
+                            }
+                            let x = rect.left() + 26.0;
+                            caret(p, x, rect.center().y, *open);
+                            let c = kind_color(g.kind);
+                            p.text(pos2(x + 16.0, rect.center().y), Align2::LEFT_CENTER, kind_icon(g.kind), font(14.5), c);
+                            let r = p.text(pos2(x + 36.0, rect.center().y), Align2::LEFT_CENTER, g.kind.label(), font_sb(12.5), TEXT_DIM);
+                            p.text(pos2(r.right() + 8.0, rect.center().y), Align2::LEFT_CENTER, format!("{}", count), font(11.0), TEXT_FAINT);
+                        }
+                        let resp = resp.on_hover_text(format!(
+                            "Click: expand / collapse\nShift + click: {} {} in every device",
+                            if *open { "collapse" } else { "expand" },
+                            g.kind.label()
+                        ));
+                        if resp.clicked() {
+                            if shift {
+                                actions.push(Action::ToggleKindEverywhere(g.kind, !open));
+                            } else {
+                                actions.push(Action::ToggleOpen(hw.group_key(g.kind), !open));
+                            }
+                        }
+                        resp.context_menu(|ui| {
+                            if ui.button(format!("{}  Expand {} everywhere", ph::ARROWS_OUT_SIMPLE, g.kind.label())).clicked() {
+                                actions.push(Action::ToggleKindEverywhere(g.kind, true));
+                                ui.close();
+                            }
+                            if ui.button(format!("{}  Collapse {} everywhere", ph::ARROWS_IN_SIMPLE, g.kind.label())).clicked() {
+                                actions.push(Action::ToggleKindEverywhere(g.kind, false));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button(format!("{}  Show only {}", ph::FUNNEL, g.kind.label())).clicked() {
+                                actions.push(Action::SoloKind(g.kind));
+                                ui.close();
+                            }
+                            if ui.button(format!("{}  Hide {}", ph::EYE_SLASH, g.kind.label())).clicked() {
+                                actions.push(Action::HideKind(g.kind));
+                                ui.close();
+                            }
+                        });
+                        zebra = false;
+                    }
+                    Row::Sensor { s, depth, open } => {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_sensor), Sense::click());
+                        let selected = self.selected.as_deref() == Some(s.id.as_str());
+                        if ui.is_rect_visible(rect) {
+                            self.paint_sensor_row(ui, rect, s, &s.name, *depth, *open, zebra, selected, resp.hovered(), values_x, value_w, graph_w, &cols);
+                        }
+                        zebra = !zebra;
+                        self.sensor_interactions(resp, s, *open, &mut actions);
+                    }
+                    Row::Fav { hw, s } => {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, h_sensor), Sense::click());
+                        let selected = self.selected.as_deref() == Some(s.id.as_str());
+                        if ui.is_rect_visible(rect) {
+                            let name = format!("{}  ›  {}", short_hw(&hw.name), s.name);
+                            self.paint_sensor_row(ui, rect, s, &name, 1, false, zebra, selected, resp.hovered(), values_x, value_w, graph_w, &cols);
+                        }
+                        zebra = !zebra;
+                        let resp = resp.on_hover_text(&hw.name);
+                        self.sensor_interactions(resp, s, false, &mut actions);
+                    }
+                }
+            }
+            ui.add_space(16.0);
+        });
+        for a in actions {
+            self.apply(a, &ctx);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_sensor_row(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        s: &Sensor,
+        name: &str,
+        depth: u8,
+        open: bool,
+        zebra: bool,
+        selected: bool,
+        hovered: bool,
+        values_x: f32,
+        value_w: f32,
+        graph_w: f32,
+        cols: &crate::config::Columns,
+    ) {
+        let p = ui.painter();
+        if selected {
+            p.rect_filled(rect, CornerRadius::same(5), ACCENT.linear_multiply(0.16));
+            p.rect_stroke(rect.shrink(0.5), CornerRadius::same(5), Stroke::new(1.0, ACCENT.linear_multiply(0.5)), StrokeKind::Inside);
+        } else if hovered {
+            p.rect_filled(rect, CornerRadius::same(5), HOVER);
+        } else if zebra {
+            p.rect_filled(rect, CornerRadius::ZERO, ROW_ALT);
+        }
+        let indent = rect.left() + 26.0 + (depth as f32 - 1.0) * 18.0;
+        let fav = self.cfg.favorites.iter().any(|f| *f == s.id);
+        let mut x = indent + 16.0;
+        if !s.children.is_empty() {
+            caret(p, indent + 16.0, rect.center().y, open);
+            x += 16.0;
+        }
+        if fav && depth > 1 {
+            p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, ph::STAR, font(11.0), WARN);
+            x += 16.0;
+        }
+        let name_rect = Rect::from_min_max(pos2(x, rect.top()), pos2(values_x - 6.0, rect.bottom()));
+        let galley = p.layout_no_wrap(name.to_string(), font(13.0), TEXT);
+        p.with_clip_rect(name_rect).galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+
+        let f = self.cfg.fahrenheit;
+        let mut vals: Vec<(String, Color32, bool)> = vec![(
+            self.fmt(s, s.value),
+            s.value.map(|v| self.color_for(s, v)).unwrap_or(TEXT_FAINT),
+            true,
+        )];
+        if cols.min {
+            vals.push((self.fmt(s, s.stats.min), TEXT_DIM, false));
+        }
+        if cols.max {
+            vals.push((self.fmt(s, s.stats.max), TEXT_DIM, false));
+        }
+        if cols.avg {
+            vals.push((self.fmt(s, s.stats.avg), TEXT_DIM, false));
+        }
+        for (i, (t, c, strong)) in vals.into_iter().enumerate() {
+            let right = values_x + value_w * (i + 1) as f32 - 10.0;
+            p.text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, t, if strong { font_sb(13.0) } else { font(12.5) }, c);
+        }
+        if graph_w > 0.0 && s.stats.history.len() > 1 {
+            let g = Rect::from_min_max(pos2(rect.right() - graph_w + 8.0, rect.top() + 4.0), pos2(rect.right() - 12.0, rect.bottom() - 4.0));
+            sparkline(p, g, &s.stats.history, kind_color(s.kind), s.unit, f);
+        }
+    }
+
+    fn sensor_interactions(&self, resp: egui::Response, s: &Sensor, open: bool, actions: &mut Vec<Action>) {
+        if resp.clicked() {
+            actions.push(Action::Select(s.id.clone()));
+            if !s.children.is_empty() {
+                actions.push(Action::ToggleOpen(s.id.clone(), !open));
+            }
+        }
+        if resp.double_clicked() {
+            actions.push(Action::ToggleFavorite(s.id.clone()));
+        }
+        let fav = self.cfg.favorites.iter().any(|f| *f == s.id);
+        let value = self.fmt(s, s.value);
+        resp.context_menu(|ui| {
+            let label = if fav { format!("{}  Unpin from Favorites", ph::STAR) } else { format!("{}  Pin to Favorites", ph::STAR) };
+            if ui.button(label).clicked() {
+                actions.push(Action::ToggleFavorite(s.id.clone()));
+                ui.close();
+            }
+            if ui.button(format!("{}  Show graph", ph::CHART_LINE)).clicked() {
+                actions.push(Action::Select(s.id.clone()));
+                ui.close();
+            }
+            if ui.button(format!("{}  Copy value", ph::COPY)).clicked() {
+                actions.push(Action::CopyText(format!("{}: {}", s.name, value)));
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(format!("{}  Hide sensor", ph::EYE_SLASH)).clicked() {
+                actions.push(Action::HideSensor(s.id.clone()));
+                ui.close();
+            }
+        });
+    }
+
+    // --------------------------------------------------------- detail ----
+
+    fn detail(&mut self, ui: &mut Ui) {
+        let snap = self.snap.clone();
+        let Some(id) = self.selected.clone() else { return };
+        let Some((hw, s)) = snap.find(&id) else { return };
+        let f = self.cfg.fahrenheit;
+        let c = kind_color(s.kind);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(kind_icon(s.kind)).size(18.0).color(c));
+            ui.label(RichText::new(&s.name).font(font_sb(15.0)).color(TEXT));
+            ui.label(RichText::new(format!("·  {}", hw.name)).size(12.5).color(TEXT_DIM));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icon_button(ui, ph::X, "Close  (Esc)", false).clicked() {
+                    self.selected = None;
+                }
+                let fav = self.cfg.favorites.iter().any(|x| *x == s.id);
+                if icon_button(ui, ph::STAR, if fav { "Unpin from Favorites" } else { "Pin to Favorites" }, fav).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.apply(Action::ToggleFavorite(s.id.clone()), &ctx);
+                }
+                ui.add_space(10.0);
+                for (label, v) in [("AVG", s.stats.avg), ("MAX", s.stats.max), ("MIN", s.stats.min), ("NOW", s.value)].iter() {
+                    stat_chip(ui, label, &self.fmt(s, *v), if *label == "NOW" { c } else { TEXT });
+                }
+            });
+        });
+        ui.add_space(4.0);
+        let rect = ui.available_rect_before_wrap();
+        let (rect, resp) = ui.allocate_exact_size(vec2(rect.width(), rect.height().max(60.0)), Sense::hover());
+        big_chart(ui, rect, &s.stats.history, c, s.unit, f, resp.hover_pos(), self.cfg.refresh_ms);
+    }
+
+    // ------------------------------------------------------- dialogs ----
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        // Save-as-template
+        if let Some(mut d) = self.save_dialog.take() {
+            let mut keep = true;
+            let mut save = false;
+            egui::Window::new("Save view as template")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, -60.0))
+                .show(ctx, |ui| {
+                    ui.label(RichText::new("Saves visible types, devices, expanded groups, hidden sensors and columns.").color(TEXT_DIM).size(12.0));
+                    ui.add_space(6.0);
+                    let r = ui.add(egui::TextEdit::singleline(&mut d.name).hint_text("Template name, e.g. \"Gaming temps\"").desired_width(320.0));
+                    if d.focus {
+                        r.request_focus();
+                        d.focus = false;
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        save = true;
+                    }
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Icon").size(11.5).color(TEXT_FAINT));
+                    ui.horizontal_wrapped(|ui| {
+                        for ic in TEMPLATE_ICONS {
+                            if pill(ui, ic, d.icon == *ic, ACCENT).clicked() {
+                                d.icon = ic;
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new("Save").color(Color32::BLACK)).fill(ACCENT)).clicked() {
+                            save = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+            if save {
+                let name = d.name.trim().to_string();
+                if !name.is_empty() {
+                    let t = Template { name: name.clone(), icon: d.icon.to_string(), view: self.cfg.view.clone() };
+                    if let Some(existing) = self.cfg.templates.iter_mut().find(|t| t.name == name) {
+                        *existing = t;
+                    } else {
+                        self.cfg.templates.push(t);
+                    }
+                    self.cfg.active_template = Some(name.clone());
+                    self.toast(format!("Template \"{}\" saved", name), None, false);
+                    self.mark_dirty();
+                    keep = false;
+                }
+            }
+            if keep {
+                self.save_dialog = Some(d);
+            }
+        }
+
+        // Rename
+        if let Some((i, mut name)) = self.rename.take() {
+            let mut keep = true;
+            let mut ok = false;
+            egui::Window::new("Rename template")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, -60.0))
+                .show(ctx, |ui| {
+                    let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(280.0));
+                    r.request_focus();
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        ok = true;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Rename").clicked() {
+                            ok = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+            if ok && !name.trim().is_empty() && i < self.cfg.templates.len() {
+                let old = std::mem::replace(&mut self.cfg.templates[i].name, name.trim().to_string());
+                let new = self.cfg.templates[i].name.clone();
+                if self.cfg.active_template.as_deref() == Some(old.as_str()) {
+                    self.cfg.active_template = Some(new.clone());
+                }
+                if self.cfg.startup_template.as_deref() == Some(old.as_str()) {
+                    self.cfg.startup_template = Some(new);
+                }
+                self.mark_dirty();
+                keep = false;
+            }
+            if keep {
+                self.rename = Some((i, name));
+            }
+        }
+
+        if self.show_settings {
+            let mut open = true;
+            egui::Window::new(format!("{}  Settings", ph::GEAR_SIX))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(420.0)
+                .anchor(Align2::RIGHT_TOP, vec2(-16.0, 70.0))
+                .show(ctx, |ui| self.settings_ui(ui));
+            self.show_settings = open;
+        }
+    }
+
+    fn settings_ui(&mut self, ui: &mut Ui) {
+        let before = (
+            self.cfg.refresh_ms,
+            self.cfg.nvml,
+            self.cfg.fahrenheit,
+            self.cfg.color_values,
+            self.cfg.show_summaries,
+            self.cfg.compact,
+            self.cfg.snapshot_clipboard,
+            self.cfg.snapshot_scale,
+            self.cfg.warn_temp,
+            self.cfg.hot_temp,
+            self.cfg.always_on_top,
+        );
+        section(ui, "Sampling");
+        ui.horizontal(|ui| {
+            ui.label("Refresh every");
+            for ms in [250u64, 500, 1000, 2000, 5000] {
+                let label = if ms < 1000 { format!("{} ms", ms) } else { format!("{} s", ms / 1000) };
+                if ui.selectable_label(self.cfg.refresh_ms == ms, label).clicked() {
+                    self.cfg.refresh_ms = ms;
+                }
+            }
+        });
+        ui.checkbox(&mut self.cfg.nvml, "Read NVIDIA GPUs through NVML (temperature, power, clocks…)");
+        ui.label(RichText::new("On Optimus laptops polling NVML can keep the dGPU awake.").size(11.0).color(TEXT_FAINT));
+
+        section(ui, "Display");
+        ui.horizontal(|ui| {
+            ui.label("Temperature unit");
+            ui.selectable_value(&mut self.cfg.fahrenheit, false, "°C");
+            ui.selectable_value(&mut self.cfg.fahrenheit, true, "°F");
+        });
+        ui.checkbox(&mut self.cfg.color_values, "Color values by threshold");
+        ui.horizontal(|ui| {
+            ui.label("Warm from");
+            ui.add(egui::DragValue::new(&mut self.cfg.warn_temp).range(30.0..=120.0).suffix(" °C"));
+            ui.label("Hot from");
+            ui.add(egui::DragValue::new(&mut self.cfg.hot_temp).range(30.0..=130.0).suffix(" °C"));
+        });
+        ui.checkbox(&mut self.cfg.show_summaries, "Show device summary in device rows");
+        ui.checkbox(&mut self.cfg.compact, "Compact rows");
+        ui.checkbox(&mut self.cfg.always_on_top, "Always on top");
+
+        section(ui, "Snapshots");
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(self.cfg.snapshot_dir().display().to_string()).size(12.0).color(TEXT_DIM));
+        });
+        ui.horizontal(|ui| {
+            if ui.button(format!("{}  Change…", ph::FOLDER_OPEN)).clicked() {
+                if let Some(p) = rfd::FileDialog::new().set_directory(self.cfg.snapshot_dir()).pick_folder() {
+                    self.cfg.snapshot_dir = Some(p);
+                    self.mark_dirty();
+                }
+            }
+            if ui.button("Open folder").clicked() {
+                let d = self.cfg.snapshot_dir();
+                let _ = std::fs::create_dir_all(&d);
+                win::reveal_in_explorer(&d);
+            }
+        });
+        ui.checkbox(&mut self.cfg.snapshot_clipboard, "Also copy the image to the clipboard");
+        ui.horizontal(|ui| {
+            ui.label("Resolution");
+            for (s, l) in [(1.0f32, "1×"), (2.0, "2×"), (3.0, "3×")] {
+                if ui.selectable_label((self.cfg.snapshot_scale - s).abs() < 0.01, l).clicked() {
+                    self.cfg.snapshot_scale = s;
+                }
+            }
+        });
+
+        section(ui, "Logging");
+        ui.label(RichText::new(self.cfg.log_dir().display().to_string()).size(12.0).color(TEXT_DIM));
+        ui.horizontal(|ui| {
+            if ui.button(format!("{}  Change…", ph::FOLDER_OPEN)).clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    self.cfg.log_dir = Some(p);
+                    self.mark_dirty();
+                }
+            }
+            if ui.button("Open folder").clicked() {
+                let d = self.cfg.log_dir();
+                let _ = std::fs::create_dir_all(&d);
+                win::reveal_in_explorer(&d);
+            }
+        });
+
+        section(ui, "Templates & data");
+        ui.horizontal(|ui| {
+            if ui.button("Restore default templates").clicked() {
+                for t in default_templates() {
+                    if !self.cfg.templates.iter().any(|x| x.name == t.name) {
+                        self.cfg.templates.push(t);
+                    }
+                }
+                self.mark_dirty();
+            }
+            if ui.button(RichText::new("Reset all settings").color(HOT)).clicked() {
+                self.cfg = Config::default();
+                self.monitor.send(Command::SetInterval(Duration::from_millis(self.cfg.refresh_ms)));
+                self.mark_dirty();
+            }
+        });
+        if ui.button(format!("{}  Open config folder", ph::FOLDER_OPEN)).clicked() {
+            let d = crate::config::app_dir();
+            let _ = std::fs::create_dir_all(&d);
+            win::reveal_in_explorer(&d);
+        }
+
+        section(ui, "About");
+        ui.horizontal(|ui| {
+            if let Some(t) = &self.logo {
+                ui.add(egui::Image::new(t).fit_to_exact_size(vec2(40.0, 40.0)));
+            }
+            ui.vertical(|ui| {
+                ui.label(RichText::new(format!("DMonitor {}", env!("CARGO_PKG_VERSION"))).font(font_sb(14.0)));
+                ui.label(RichText::new("Hardware sensors for Windows, written in Rust.").size(12.0).color(TEXT_DIM));
+            });
+        });
+
+        let after = (
+            self.cfg.refresh_ms,
+            self.cfg.nvml,
+            self.cfg.fahrenheit,
+            self.cfg.color_values,
+            self.cfg.show_summaries,
+            self.cfg.compact,
+            self.cfg.snapshot_clipboard,
+            self.cfg.snapshot_scale,
+            self.cfg.warn_temp,
+            self.cfg.hot_temp,
+            self.cfg.always_on_top,
+        );
+        if before != after {
+            if before.0 != after.0 {
+                self.monitor.send(Command::SetInterval(Duration::from_millis(self.cfg.refresh_ms)));
+            }
+            if before.1 != after.1 {
+                self.monitor.send(Command::SetNvml(self.cfg.nvml));
+            }
+            self.mark_dirty();
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        let snap = self.snap.clone();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let live = snap.tick > 0;
+            ui.label(RichText::new(format!("{} {}", ph::CIRCLE, if live { "Live" } else { "Starting" })).size(12.0).color(if live { OK } else { WARN }));
+            ui.label(
+                RichText::new(format!("every {:.2} s  ·  sample {:.0} ms", self.cfg.refresh_ms as f64 / 1000.0, snap.sample_ms))
+                    .size(12.0)
+                    .color(TEXT_FAINT),
+            );
+            let count: usize = snap.hardware.iter().flat_map(|h| &h.groups).map(|g| g.sensors.iter().map(|s| 1 + s.children.len()).sum::<usize>()).sum();
+            ui.label(RichText::new(format!("{} devices  ·  {} sensors", snap.hardware.len(), count)).size(12.0).color(TEXT_FAINT));
+            if self.elevated {
+                ui.label(RichText::new(format!("{} Administrator", ph::SHIELD_CHECK)).size(12.0).color(TEXT_FAINT));
+            } else {
+                let r = ui
+                    .add(egui::Label::new(RichText::new(format!("{} Run as administrator", ph::SHIELD)).size(12.0).color(TEXT_DIM)).sense(Sense::click()))
+                    .on_hover_text("Restart DMonitor elevated. Not required on most systems, but some vendor interfaces only answer to admin processes.");
+                if r.clicked() && win::restart_elevated() {
+                    self.cfg.save();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            match &snap.logging {
+                Some(p) => {
+                    let secs = self.log_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+                    let r = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(format!("{} REC {:02}:{:02}  {}", ph::RECORD, secs / 60, secs % 60, p.file_name().unwrap_or_default().to_string_lossy()))
+                                    .size(12.0)
+                                    .color(RECORD),
+                            )
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_text("Click to open the log folder");
+                    if r.clicked() {
+                        win::reveal_in_explorer(p);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new("Logging off (F5)").size(12.0).color(TEXT_FAINT));
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(snap.time.format("%H:%M:%S").to_string()).size(12.0).color(TEXT_FAINT));
+            });
+        });
+    }
+
+    fn toast_ui(&mut self, ctx: &egui::Context) {
+        let Some(t) = &self.toast else { return };
+        if Instant::now() > t.until {
+            self.toast = None;
+            return;
+        }
+        let mut open_path: Option<PathBuf> = None;
+        egui::Area::new(Id::unique("toast")).anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -42.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            Frame::NONE
+                .fill(Color32::from_rgb(0x1A, 0x22, 0x31))
+                .stroke(Stroke::new(1.0, if t.error { HOT } else { BORDER }))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(14, 10))
+                .shadow(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(150) })
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if t.error { ph::WARNING } else { ph::CHECK_CIRCLE }).size(16.0).color(if t.error { HOT } else { OK }));
+                        ui.label(RichText::new(&t.text).color(TEXT).size(13.0));
+                        if let Some(p) = &t.path {
+                            if ui.link("Show").clicked() {
+                                open_path = Some(p.clone());
+                            }
+                        }
+                    });
+                });
+        });
+        if let Some(p) = open_path {
+            win::reveal_in_explorer(&p);
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+}
+
+impl eframe::App for DMonitorApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.snap = self.monitor.snapshot();
+        if self.snap.logging.is_none() && self.log_started.map(|t| t.elapsed() > Duration::from_secs(5)).unwrap_or(false) {
+            self.log_started = None;
+        }
+        while let Ok(res) = self.snap_rx.try_recv() {
+            self.snapping = false;
+            match res {
+                Ok(p) => {
+                    let msg = if self.cfg.snapshot_clipboard { "Snapshot saved & copied to clipboard" } else { "Snapshot saved" };
+                    self.toast(msg, Some(p), false);
+                }
+                Err(e) => self.toast(format!("Snapshot failed: {}", e), None, true),
+            }
+        }
+        if self.last_on_top != Some(self.cfg.always_on_top) {
+            let level = if self.cfg.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+            self.last_on_top = Some(self.cfg.always_on_top);
+        }
+        if self.save_dialog.is_none() && self.rename.is_none() {
+            self.shortcuts(&ctx);
+        }
+
+        let bar = |m: Margin| Frame::NONE.fill(PANEL).inner_margin(m);
+        egui::Panel::top("header").frame(bar(Margin { left: 14, right: 14, top: 10, bottom: 8 })).show_separator_line(false).show(ui, |ui| self.header(ui));
+        egui::Panel::top("templates").frame(bar(Margin { left: 14, right: 14, top: 4, bottom: 4 })).show_separator_line(false).show(ui, |ui| self.templates_bar(ui));
+        egui::Panel::top("filters")
+            .frame(bar(Margin { left: 14, right: 14, top: 2, bottom: 9 }))
+            .show_separator_line(true)
+            .show(ui, |ui| self.filter_bar(ui));
+        egui::Panel::bottom("status").frame(bar(Margin::symmetric(14, 5))).show(ui, |ui| self.status_bar(ui));
+        if self.selected.as_ref().map(|id| self.snap.find(id).is_some()).unwrap_or(false) {
+            egui::Panel::bottom("detail")
+                .frame(Frame::NONE.fill(SURFACE).inner_margin(Margin::symmetric(16, 10)))
+                .resizable(true)
+                .default_size(220.0)
+                .size_range(140.0..=600.0)
+                .show(ui, |ui| self.detail(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 12, right: 8, top: 6, bottom: 0 }))
+            .show(ui, |ui| self.tree(ui));
+
+        self.dialogs(&ctx);
+        self.toast_ui(&ctx);
+
+        if let Some(t) = self.dirty {
+            if t.elapsed() > Duration::from_millis(800) {
+                self.cfg.save();
+                self.dirty = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(900));
+            }
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.cfg.save();
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        let c = BG;
+        [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, 1.0]
+    }
+}
+
+// ------------------------------------------------------------ widgets ----
+
+fn first_char(s: &str) -> char {
+    s.chars().next().unwrap_or(' ')
+}
+
+fn short_hw(name: &str) -> String {
+    let n: String = name.chars().take(28).collect();
+    if name.chars().count() > 28 {
+        format!("{}…", n.trim_end())
+    } else {
+        n
+    }
+}
+
+fn caret(p: &egui::Painter, x: f32, y: f32, open: bool) {
+    let icon = if open { ph::CARET_DOWN } else { ph::CARET_RIGHT };
+    p.text(pos2(x, y), Align2::CENTER_CENTER, icon, font(12.0), TEXT_FAINT);
+}
+
+fn icon_button(ui: &mut Ui, icon: &str, tip: &str, active: bool) -> egui::Response {
+    let b = egui::Button::new(RichText::new(icon).size(17.0).color(if active { ACCENT } else { TEXT }))
+        .min_size(vec2(32.0, 30.0))
+        .fill(if active { ACCENT.linear_multiply(0.15) } else { ui.visuals().widgets.inactive.weak_bg_fill });
+    ui.add(b).on_hover_text(tip)
+}
+
+fn small_button(ui: &mut Ui, label: &str, tip: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).size(12.5).color(TEXT_DIM))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(13))
+            .min_size(vec2(0.0, 26.0)),
+    )
+    .on_hover_text(tip)
+}
+
+fn pill(ui: &mut Ui, label: &str, active: bool, color: Color32) -> egui::Response {
+    let text = RichText::new(label).size(12.5).color(if active { TEXT } else { TEXT_FAINT });
+    let b = egui::Button::new(text)
+        .fill(if active { color.linear_multiply(0.16) } else { Color32::TRANSPARENT })
+        .stroke(Stroke::new(1.0, if active { color.linear_multiply(0.75) } else { BORDER }))
+        .corner_radius(CornerRadius::same(13))
+        .min_size(vec2(0.0, 26.0));
+    ui.add(b)
+}
+
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(8.0);
+    ui.label(RichText::new(title.to_uppercase()).font(font_sb(11.0)).color(ACCENT));
+    ui.add_space(2.0);
+}
+
+fn stat_chip(ui: &mut Ui, label: &str, value: &str, color: Color32) {
+    Frame::NONE
+        .fill(Color32::from_rgb(0x18, 0x1F, 0x2C))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.label(RichText::new(label).font(font_sb(10.5)).color(TEXT_FAINT));
+                ui.label(RichText::new(value).font(font_sb(13.5)).color(color));
+            });
+        });
+}
+
+fn sparkline(p: &egui::Painter, rect: Rect, data: &[f32], color: Color32, unit: Unit, f: bool) {
+    let n = data.len();
+    let take = n.min((rect.width() / 1.2) as usize).max(2);
+    let d = &data[n.saturating_sub(take)..];
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for &v in d {
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    let _ = (unit, f);
+    if (hi - lo).abs() < 1e-6 {
+        hi += 1.0;
+        lo -= 1.0;
+    }
+    let step = rect.width() / (take - 1).max(1) as f32;
+    let pts: Vec<Pos2> = d
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| pos2(rect.left() + i as f32 * step, rect.bottom() - (v - lo) / (hi - lo) * rect.height()))
+        .collect();
+    let mut area = pts.clone();
+    area.push(pos2(pts.last().unwrap().x, rect.bottom()));
+    area.push(pos2(pts[0].x, rect.bottom()));
+    // Filled area as triangle strips (convex-safe).
+    let mut mesh = egui::Mesh::default();
+    let fill = color.linear_multiply(0.14);
+    for (i, pt) in pts.iter().enumerate() {
+        mesh.colored_vertex(*pt, fill);
+        mesh.colored_vertex(pos2(pt.x, rect.bottom()), Color32::TRANSPARENT);
+        if i > 0 {
+            let b = (i as u32) * 2;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b + 1, b);
+        }
+    }
+    p.add(mesh);
+    p.add(egui::Shape::line(pts, Stroke::new(1.3, color)));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn big_chart(ui: &Ui, rect: Rect, data: &[f32], color: Color32, unit: Unit, f: bool, hover: Option<Pos2>, refresh_ms: u64) {
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(0x0E, 0x13, 0x1C));
+    let plot = Rect::from_min_max(pos2(rect.left() + 64.0, rect.top() + 10.0), pos2(rect.right() - 12.0, rect.bottom() - 22.0));
+    if data.len() < 2 {
+        p.text(rect.center(), Align2::CENTER_CENTER, "Collecting history…", font(13.0), TEXT_FAINT);
+        return;
+    }
+    let disp: Vec<f64> = data.iter().map(|v| unit.display_value(*v as f64, f)).collect();
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for &v in &disp {
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    let pad = ((hi - lo) * 0.12).max(if unit == Unit::Percent { 2.0 } else { 0.5 });
+    lo -= pad;
+    hi += pad;
+    if unit == Unit::Percent || matches!(unit, Unit::Watt | Unit::Rpm | Unit::MHz | Unit::MBps | Unit::Mbps) {
+        lo = lo.max(0.0);
+    }
+    for i in 0..=4 {
+        let t = i as f32 / 4.0;
+        let y = plot.bottom() - t * plot.height();
+        p.hline(plot.x_range(), y, Stroke::new(1.0, Color32::from_rgb(0x1C, 0x24, 0x33)));
+        let v = lo + (hi - lo) * t as f64;
+        p.text(pos2(plot.left() - 8.0, y), Align2::RIGHT_CENTER, unit.format_short(unit_back(v, unit, f), f), font(11.0), TEXT_FAINT);
+    }
+    let n = disp.len();
+    let step = plot.width() / (n - 1) as f32;
+    let to_y = |v: f64| plot.bottom() - ((v - lo) / (hi - lo)) as f32 * plot.height();
+    let pts: Vec<Pos2> = disp.iter().enumerate().map(|(i, &v)| pos2(plot.left() + i as f32 * step, to_y(v))).collect();
+    let mut mesh = egui::Mesh::default();
+    let fill = color.linear_multiply(0.18);
+    for (i, pt) in pts.iter().enumerate() {
+        mesh.colored_vertex(*pt, fill);
+        mesh.colored_vertex(pos2(pt.x, plot.bottom()), Color32::TRANSPARENT);
+        if i > 0 {
+            let b = (i as u32) * 2;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b + 1, b);
+        }
+    }
+    p.add(mesh);
+    p.add(egui::Shape::line(pts.clone(), Stroke::new(1.8, color)));
+    let secs = (n as f64 - 1.0) * refresh_ms as f64 / 1000.0;
+    p.text(pos2(plot.left(), plot.bottom() + 12.0), Align2::LEFT_CENTER, format!("−{}", fmt_dur(secs)), font(11.0), TEXT_FAINT);
+    p.text(pos2(plot.right(), plot.bottom() + 12.0), Align2::RIGHT_CENTER, "now", font(11.0), TEXT_FAINT);
+    if let Some(h) = hover {
+        if plot.x_range().contains(h.x) {
+            let i = (((h.x - plot.left()) / step).round() as usize).min(n - 1);
+            let pt = pts[i];
+            p.vline(pt.x, plot.y_range(), Stroke::new(1.0, TEXT_FAINT.linear_multiply(0.6)));
+            p.circle_filled(pt, 4.0, color);
+            let ago = (n - 1 - i) as f64 * refresh_ms as f64 / 1000.0;
+            let label = format!("{}   ·   −{}", unit.format(unit_back(disp[i], unit, f), f), fmt_dur(ago));
+            let galley = p.layout_no_wrap(label, font_sb(12.5), TEXT);
+            let mut box_pos = pos2(pt.x + 10.0, plot.top() + 4.0);
+            if box_pos.x + galley.size().x + 16.0 > plot.right() {
+                box_pos.x = pt.x - galley.size().x - 26.0;
+            }
+            let r = Rect::from_min_size(box_pos, galley.size() + vec2(16.0, 10.0));
+            p.rect_filled(r, CornerRadius::same(6), Color32::from_rgb(0x1E, 0x27, 0x38));
+            p.galley(box_pos + vec2(8.0, 5.0), galley, TEXT);
+        }
+    }
+}
+
+/// Inverse of `Unit::display_value` so that labels can be formatted with `Unit::format`.
+fn unit_back(display: f64, unit: Unit, f: bool) -> f64 {
+    match unit {
+        Unit::Celsius if f => (display - 32.0) * 5.0 / 9.0,
+        _ => display,
+    }
+}
+
+fn fmt_dur(secs: f64) -> String {
+    if secs >= 3600.0 {
+        format!("{:.1} h", secs / 3600.0)
+    } else if secs >= 60.0 {
+        format!("{:.0} min", secs / 60.0)
+    } else {
+        format!("{:.0} s", secs)
+    }
+}
