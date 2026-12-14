@@ -199,7 +199,7 @@ pub fn render(rows: &[SnapRow], meta: &SnapMeta, scale: f32) -> Option<image::Rg
     let fonts = load_fonts()?;
     let s = scale.clamp(1.0, 3.0);
     let pad = 20.0;
-    let name_w = if meta.columns.fill { 330.0 } else { meta.columns.name_width.clamp(220.0, 560.0) };
+    let name_w = meta.columns.name_width.clamp(220.0, 560.0);
     let mut cols: Vec<(ColumnId, f32, f32)> = Vec::new(); // (column, x from card left, width)
     let mut cx = name_w;
     for c in meta.columns.visible() {
@@ -254,7 +254,7 @@ pub fn render(rows: &[SnapRow], meta: &SnapMeta, scale: f32) -> Option<image::Rg
 
     // Column header
     let mut y = card_y;
-    draw_text(&mut pm, &fonts.semibold, "SENSOR", (card_x + 14.0) * s, (y + 19.0) * s, 10.5 * s, faint);
+    draw_text(&mut pm, &fonts.semibold, crate::i18n::t("SENSOR"), (card_x + 14.0) * s, (y + 19.0) * s, 10.5 * s, faint);
     for (id, x, w) in &cols {
         if *id == ColumnId::Graph {
             draw_text(&mut pm, &fonts.semibold, id.header(), (card_x + x + 12.0) * s, (y + 19.0) * s, 10.5 * s, faint);
@@ -318,7 +318,7 @@ pub fn render(rows: &[SnapRow], meta: &SnapMeta, scale: f32) -> Option<image::Rg
     draw_text_right(
         &mut pm,
         &fonts.regular,
-        "Captured with DMonitor",
+        crate::i18n::t("Captured with DMonitor"),
         (width - pad) * s,
         (height - pad / 2.0 - 4.0) * s,
         11.0 * s,

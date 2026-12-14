@@ -1,5 +1,6 @@
 //! The DMonitor user interface.
 
+use crate::i18n::{t, td};
 use crate::config::{default_templates, ColumnId, Columns, Config, Template, ViewState, NAME_MIN_W};
 use crate::model::*;
 use crate::monitor::{Command, Monitor, Snapshot};
@@ -113,19 +114,49 @@ struct TableLayout {
     name_w: f32,
     cols: Vec<(ColumnId, f32, f32)>, // (column, x offset, width)
     total: f32,
+    /// Stretch factor: a column with weight `w` is shown `1 + k·w` times its configured width.
+    k: f32,
+}
+
+/// Share of the spare width a column gets when the table is stretched (per pixel of its width).
+fn stretch_weight(id: Option<ColumnId>) -> f32 {
+    if id == Some(ColumnId::Graph) {
+        2.5 // a wider history is the most useful use of a wide window
+    } else {
+        1.0
+    }
 }
 
 impl TableLayout {
     fn new(c: &Columns, avail: f32) -> Self {
-        let sum: f32 = c.visible().map(|c| c.width).sum();
-        let name_w = if c.fill { (avail - sum).max(NAME_MIN_W) } else { c.name_width };
+        let base: Vec<(ColumnId, f32)> = c.visible().map(|c| (c.id, c.width)).collect();
+        let natural = c.name_width + base.iter().map(|b| b.1).sum::<f32>();
+        let spare = if c.stretch { (avail - natural).max(0.0) } else { 0.0 };
+        let wsum = c.name_width * stretch_weight(None) + base.iter().map(|(id, w)| w * stretch_weight(Some(*id))).sum::<f32>();
+        let k = if wsum > 0.0 { spare / wsum } else { 0.0 };
+        let name_w = (c.name_width * (1.0 + k * stretch_weight(None))).floor();
         let mut x = name_w;
         let mut cols = Vec::new();
-        for col in c.visible() {
-            cols.push((col.id, x, col.width));
-            x += col.width;
+        for (id, w) in base {
+            let dw = (w * (1.0 + k * stretch_weight(Some(id)))).floor();
+            cols.push((id, x, dw));
+            x += dw;
         }
-        Self { name_w, cols, total: x }
+        // Rounding leftovers go to the last column so the table ends exactly at the window edge.
+        if spare > 0.0 {
+            let rest = (avail - x).max(0.0).floor();
+            match cols.last_mut() {
+                Some(last) => last.2 += rest,
+                None => {}
+            }
+            x += if cols.is_empty() { 0.0 } else { rest };
+        }
+        Self { name_w, cols, total: x, k }
+    }
+
+    /// Displayed width per configured pixel, to turn a drag on screen into a configured width.
+    fn scale(&self, id: Option<ColumnId>) -> f32 {
+        1.0 + self.k * stretch_weight(id)
     }
 }
 
@@ -284,7 +315,7 @@ impl DMonitorApp {
             update_open: false,
         };
         if let Some(from) = UPDATED_FROM.get() {
-            app.toast(format!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
+            app.toast(tr!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
         }
         app
     }
@@ -423,7 +454,7 @@ impl DMonitorApp {
             }
             HardwareKind::Storage => {
                 if let Some(s) = hw.groups.iter().flat_map(|g| &g.sensors).find(|s| s.id.ends_with("/health")) {
-                    parts.push(format!("Health {:.0}%", s.value.unwrap_or(0.0)));
+                    parts.push(tr!("Health {}%", format!("{:.0}", s.value.unwrap_or(0.0))));
                 }
             }
             _ => {
@@ -520,9 +551,9 @@ impl DMonitorApp {
                 self.selected = if self.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
                 return;
             }
-            Action::CopyText(t) => {
-                ctx.copy_text(t);
-                self.toast("Copied to clipboard", None, false);
+            Action::CopyText(text) => {
+                ctx.copy_text(text);
+                self.toast(t("Copied to clipboard"), None, false);
                 return;
             }
             Action::MoveHw(id, d) => {
@@ -558,13 +589,13 @@ impl DMonitorApp {
         if self.snap.logging.is_some() || self.log_started.is_some() {
             self.monitor.send(Command::StopLog);
             self.log_started = None;
-            self.toast("Logging stopped", None, false);
+            self.toast(t("Logging stopped"), None, false);
         } else {
             let name = format!("DMonitor_{}.csv", chrono::Local::now().format("%Y-%m-%d_%H-%M-%S"));
             let path = self.cfg.log_dir().join(name);
             self.monitor.send(Command::StartLog(path.clone()));
             self.log_started = Some(Instant::now());
-            self.toast(format!("Logging to {}", path.display()), Some(path), false);
+            self.toast(tr!("Logging to {}", path.display()), Some(path), false);
         }
     }
 
@@ -577,7 +608,7 @@ impl DMonitorApp {
                 Row::FavHeader { .. } => out.push(SnapRow {
                     kind: SnapKind::Hardware { icon: first_char(ph::STAR), color: rgb(WARN) },
                     depth: 0,
-                    name: "Favorites".into(),
+                    name: t("Favorites").into(),
                     value: String::new(),
                     min: String::new(),
                     max: String::new(),
@@ -645,11 +676,11 @@ impl DMonitorApp {
         let snap = self.snap.clone();
         let rows = self.snapshot_rows(&snap);
         if rows.is_empty() {
-            self.toast("Nothing visible to capture", None, true);
+            self.toast(t("Nothing visible to capture"), None, true);
             return;
         }
-        let tname = self.cfg.active_template.clone().unwrap_or_else(|| "Custom".into());
-        let shown = if self.is_modified() { format!("{} (modified)", tname) } else { tname.clone() };
+        let tname = self.cfg.active_template.as_deref().map(|n| td(n).to_string()).unwrap_or_else(|| t("Custom").into());
+        let shown = if self.is_modified() { tr!("{} (modified)", tname) } else { tname.clone() };
         let meta = SnapMeta {
             title: "DMonitor".into(),
             subtitle: format!("{}   ·   {}   ·   {}", self.computer, snap.time.format("%Y-%m-%d  %H:%M:%S"), shown),
@@ -664,7 +695,7 @@ impl DMonitorApp {
         self.snapping = true;
         std::thread::spawn(move || {
             let res = std::panic::catch_unwind(move || -> Result<PathBuf, String> {
-                let img = snapshot::render(&rows, &meta, scale).ok_or("render failed")?;
+                let img = snapshot::render(&rows, &meta, scale).ok_or(t("render failed"))?;
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 img.save(&file).map_err(|e| e.to_string())?;
                 if clip {
@@ -678,7 +709,7 @@ impl DMonitorApp {
                 }
                 Ok(file)
             })
-            .unwrap_or_else(|_| Err("renderer crashed".into()));
+            .unwrap_or_else(|_| Err(t("renderer crashed").into()));
             let _ = tx.send(res);
         });
     }
@@ -688,7 +719,7 @@ impl DMonitorApp {
         let rows = self.build_rows(&snap);
         let mut out = format!("DMonitor  —  {}  —  {}\n", self.computer, snap.time.format("%Y-%m-%d %H:%M:%S"));
         let cols: Vec<ColumnId> = self.cfg.view.columns.visible().map(|c| c.id).filter(|c| *c != ColumnId::Graph).collect();
-        out.push_str("Sensor");
+        out.push_str(t("Sensor"));
         for c in &cols {
             out.push('\t');
             out.push_str(c.title());
@@ -707,7 +738,7 @@ impl DMonitorApp {
         };
         for r in rows {
             match r {
-                Row::FavHeader { .. } => out.push_str("★ Favorites\n"),
+                Row::FavHeader { .. } => out.push_str(&format!("★ {}\n", t("Favorites"))),
                 Row::Fav { hw, s } => out.push_str(&format!("  {} › {}\t{}\n", short_hw(&hw.name), s.name, vals(s))),
                 Row::Hw { hw, .. } => out.push_str(&format!("\n{}\n", hw.name)),
                 Row::Group { g, .. } => out.push_str(&format!("  {}\n", g.kind.label())),
@@ -715,7 +746,7 @@ impl DMonitorApp {
             }
         }
         ctx.copy_text(out);
-        self.toast("Visible sensors copied as text", None, false);
+        self.toast(t("Visible sensors copied as text"), None, false);
     }
 
     // ----------------------------------------------------- shortcuts ----
@@ -764,7 +795,7 @@ impl DMonitorApp {
         }
         if reset {
             self.monitor.send(Command::ResetStats);
-            self.toast("Min / Max / Avg reset", None, false);
+            self.toast(t("Min / Max / Avg reset"), None, false);
         }
         if expand {
             self.cfg.view.set_all_open(true);
@@ -796,58 +827,58 @@ impl DMonitorApp {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if icon_button(ui, ph::GEAR_SIX, "Settings", false).clicked() {
+                if icon_button(ui, ph::GEAR_SIX, t("Settings"), false).clicked() {
                     self.show_settings = !self.show_settings;
                 }
                 self.update_button(ui);
                 self.crash_button(ui);
                 let on_top = self.cfg.always_on_top;
-                if icon_button(ui, ph::PUSH_PIN, if on_top { "Always on top: ON" } else { "Always on top: OFF" }, on_top).clicked() {
+                if icon_button(ui, ph::PUSH_PIN, if on_top { t("Always on top: ON") } else { t("Always on top: OFF") }, on_top).clicked() {
                     self.cfg.always_on_top = !on_top;
                     self.mark_dirty();
                 }
                 ui.menu_button(RichText::new(ph::TABLE).size(17.0), |ui| self.columns_menu(ui))
                     .response
-                    .on_hover_text("Columns: order, width and visibility");
-                if icon_button(ui, ph::ARROW_COUNTER_CLOCKWISE, "Reset Min / Max / Avg  (Ctrl+R)", false).clicked() {
+                    .on_hover_text(t("Columns: order, width and visibility"));
+                if icon_button(ui, ph::ARROW_COUNTER_CLOCKWISE, t("Reset Min / Max / Avg  (Ctrl+R)"), false).clicked() {
                     self.monitor.send(Command::ResetStats);
-                    self.toast("Min / Max / Avg reset", None, false);
+                    self.toast(t("Min / Max / Avg reset"), None, false);
                 }
                 let logging = self.snap.logging.is_some() || self.log_started.is_some();
                 let rec = ui
                     .add(
                         egui::Button::new(
-                            RichText::new(format!("{}  {}", ph::RECORD, if logging { "REC" } else { "Log" }))
+                            RichText::new(format!("{}  {}", ph::RECORD, if logging { "REC" } else { t("Log") }))
                                 .color(if logging { Color32::WHITE } else { TEXT })
                                 .size(13.0),
                         )
                         .fill(if logging { RECORD.linear_multiply(0.85) } else { ui.visuals().widgets.inactive.weak_bg_fill })
                         .min_size(vec2(0.0, 30.0)),
                     )
-                    .on_hover_text("Log all sensors to CSV  (F5)");
+                    .on_hover_text(t("Log all sensors to CSV  (F5)"));
                 if rec.clicked() {
                     self.toggle_logging();
                 }
-                if icon_button(ui, ph::CLIPBOARD_TEXT, "Copy visible sensors as text  (Ctrl+Shift+C)", false).clicked() {
+                if icon_button(ui, ph::CLIPBOARD_TEXT, t("Copy visible sensors as text  (Ctrl+Shift+C)"), false).clicked() {
                     self.copy_as_text(&ctx);
                 }
                 let snap_btn = ui
                     .add(
                         egui::Button::new(
-                            RichText::new(format!("{}  Snapshot", ph::CAMERA)).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(13.0)),
+                            RichText::new(format!("{}  {}", ph::CAMERA, t("Snapshot"))).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(13.0)),
                         )
                         .fill(if self.snapping { ACCENT.linear_multiply(0.6) } else { ACCENT })
                         .stroke(Stroke::NONE)
                         .min_size(vec2(0.0, 30.0)),
                     )
-                    .on_hover_text("Save the visible sensors as a PNG and copy it to the clipboard  (Ctrl+S / F12)");
+                    .on_hover_text(t("Save the visible sensors as a PNG and copy it to the clipboard  (Ctrl+S / F12)"));
                 if snap_btn.clicked() {
                     self.take_snapshot();
                 }
                 ui.add_space(6.0);
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(format!("{}  Search sensors…  (Ctrl+F)", ph::MAGNIFYING_GLASS))
+                        .hint_text(format!("{}  {}", ph::MAGNIFYING_GLASS, t("Search sensors…  (Ctrl+F)")))
                         .desired_width(240.0)
                         .margin(Margin::symmetric(10, 6)),
                 );
@@ -868,47 +899,50 @@ impl DMonitorApp {
         let mut move_by: Option<(usize, isize)> = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            ui.label(RichText::new("TEMPLATES").size(10.5).color(TEXT_FAINT).font(font_sb(10.5)));
+            ui.label(RichText::new(t("TEMPLATES")).size(10.5).color(TEXT_FAINT).font(font_sb(10.5)));
             ui.add_space(2.0);
-            for (i, t) in self.cfg.templates.iter().enumerate() {
-                let active = self.cfg.active_template.as_deref() == Some(t.name.as_str());
-                let label = if active && modified { format!("{}  {}  •", t.icon, t.name) } else { format!("{}  {}", t.icon, t.name) };
-                let is_startup = self.cfg.startup_template.as_deref() == Some(t.name.as_str());
+            for (i, tp) in self.cfg.templates.iter().enumerate() {
+                let active = self.cfg.active_template.as_deref() == Some(tp.name.as_str());
+                let shown = td(&tp.name);
+                let label = if active && modified { format!("{}  {}  •", tp.icon, shown) } else { format!("{}  {}", tp.icon, shown) };
+                let is_startup = self.cfg.startup_template.as_deref() == Some(tp.name.as_str());
                 let resp = pill(ui, &label, active, ACCENT);
                 let resp = resp.on_hover_text(format!(
-                    "{}{}\nClick to apply{}  ·  Right-click for options",
-                    t.name,
-                    if is_startup { "  (startup)" } else { "" },
-                    if i < 9 { format!("  ·  Ctrl+{}", i + 1) } else { String::new() }
+                    "{}{}\n{}{}  ·  {}",
+                    shown,
+                    if is_startup { t("  (startup)") } else { "" },
+                    t("Click to apply"),
+                    if i < 9 { format!("  ·  Ctrl+{}", i + 1) } else { String::new() },
+                    t("Right-click for options")
                 ));
                 if resp.clicked() {
                     apply = Some(i);
                 }
                 resp.context_menu(|ui| {
-                    if ui.button(format!("{}  Update with current view", ph::FLOPPY_DISK)).clicked() {
+                    if ui.button(format!("{}  {}", ph::FLOPPY_DISK, t("Update with current view"))).clicked() {
                         update = Some(i);
                         ui.close();
                     }
-                    if ui.button(format!("{}  Rename…", ph::PENCIL_SIMPLE)).clicked() {
-                        self.rename = Some((i, t.name.clone()));
+                    if ui.button(format!("{}  {}", ph::PENCIL_SIMPLE, t("Rename…"))).clicked() {
+                        self.rename = Some((i, tp.name.clone()));
                         ui.close();
                     }
-                    let label = if is_startup { format!("{}  Unset startup template", ph::CHECK) } else { format!("{}  Open on startup", ph::ROCKET) };
+                    let label = if is_startup { format!("{}  {}", ph::CHECK, t("Unset startup template")) } else { format!("{}  {}", ph::ROCKET, t("Open on startup")) };
                     if ui.button(label).clicked() {
-                        startup = Some(if is_startup { None } else { Some(t.name.clone()) });
+                        startup = Some(if is_startup { None } else { Some(tp.name.clone()) });
                         ui.close();
                     }
                     ui.separator();
-                    if i > 0 && ui.button(format!("{}  Move left", ph::CARET_LEFT)).clicked() {
+                    if i > 0 && ui.button(format!("{}  {}", ph::CARET_LEFT, t("Move left"))).clicked() {
                         move_by = Some((i, -1));
                         ui.close();
                     }
-                    if i + 1 < self.cfg.templates.len() && ui.button(format!("{}  Move right", ph::CARET_RIGHT)).clicked() {
+                    if i + 1 < self.cfg.templates.len() && ui.button(format!("{}  {}", ph::CARET_RIGHT, t("Move right"))).clicked() {
                         move_by = Some((i, 1));
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button(RichText::new(format!("{}  Delete", ph::TRASH)).color(HOT)).clicked() {
+                    if ui.button(RichText::new(format!("{}  {}", ph::TRASH, t("Delete"))).color(HOT)).clicked() {
                         delete = Some(i);
                         ui.close();
                     }
@@ -916,15 +950,15 @@ impl DMonitorApp {
             }
             if modified {
                 if let Some(i) = self.cfg.active_template.as_ref().and_then(|n| self.cfg.templates.iter().position(|t| &t.name == n)) {
-                    if small_button(ui, ph::FLOPPY_DISK, "Save: overwrite the active template with the current view").clicked() {
+                    if small_button(ui, ph::FLOPPY_DISK, t("Save: overwrite the active template with the current view")).clicked() {
                         update = Some(i);
                     }
-                    if small_button(ui, ph::ARROW_U_UP_LEFT, "Revert: discard view changes").clicked() {
+                    if small_button(ui, ph::ARROW_U_UP_LEFT, t("Revert: discard view changes")).clicked() {
                         apply = Some(i);
                     }
                 }
             }
-            if small_button(ui, &format!("{} New", ph::PLUS), "Save the current view as a new template").clicked() {
+            if small_button(ui, &format!("{} {}", ph::PLUS, t("New")), t("Save the current view as a new template")).clicked() {
                 self.save_dialog = Some(SaveDialog { name: String::new(), icon: ph::BOOKMARK_SIMPLE, focus: true });
             }
         });
@@ -932,7 +966,7 @@ impl DMonitorApp {
             self.cfg.templates[i].view = self.cfg.view.clone();
             let name = self.cfg.templates[i].name.clone();
             self.cfg.active_template = Some(name.clone());
-            self.toast(format!("Template \"{}\" updated", name), None, false);
+            self.toast(tr!("Template \"{}\" updated", td(&name)), None, false);
             self.mark_dirty();
         }
         if let Some(i) = apply {
@@ -955,7 +989,7 @@ impl DMonitorApp {
             if self.cfg.startup_template.as_deref() == Some(t.name.as_str()) {
                 self.cfg.startup_template = None;
             }
-            self.toast(format!("Template \"{}\" deleted", t.name), None, false);
+            self.toast(tr!("Template \"{}\" deleted", td(&t.name)), None, false);
             self.mark_dirty();
         }
     }
@@ -979,17 +1013,17 @@ impl DMonitorApp {
         let mut actions = Vec::new();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(5.0, 6.0);
-            ui.label(RichText::new("TYPES").font(font_sb(10.5)).color(TEXT_FAINT));
+            ui.label(RichText::new(t("TYPES")).font(font_sb(10.5)).color(TEXT_FAINT));
             ui.add_space(2.0);
             let all_on = counts.iter().all(|(k, _)| self.cfg.view.kinds.contains(k));
-            if pill(ui, "All", all_on, ACCENT).on_hover_text("Show every sensor type").clicked() {
+            if pill(ui, t("All"), all_on, ACCENT).on_hover_text(t("Show every sensor type")).clicked() {
                 self.cfg.view.kinds = SensorKind::ALL.into_iter().collect();
                 self.mark_dirty();
             }
             for (k, n) in &counts {
                 let on = self.cfg.view.kinds.contains(k);
                 let label = format!("{}  {}  {}", kind_icon(*k), k.short(), n);
-                let resp = pill(ui, &label, on, kind_color(*k)).on_hover_text(format!(
+                let resp = pill(ui, &label, on, kind_color(*k)).on_hover_text(tr!(
                     "{}\nClick: show / hide\nShift or Ctrl + click: show ONLY {} (expanded in every device)\nRight-click: more",
                     k.label(),
                     k.label().to_lowercase()
@@ -1008,19 +1042,19 @@ impl DMonitorApp {
                     actions.push(Action::SoloKind(*k));
                 }
                 resp.context_menu(|ui| {
-                    if ui.button(format!("{}  Show only {}", ph::FUNNEL, k.label())).clicked() {
+                    if ui.button(format!("{}  {}", ph::FUNNEL, tr!("Show only {}", k.label()))).clicked() {
                         actions.push(Action::SoloKind(*k));
                         ui.close();
                     }
-                    if ui.button(format!("{}  Expand {} in every device", ph::ARROWS_OUT_SIMPLE, k.label())).clicked() {
+                    if ui.button(format!("{}  {}", ph::ARROWS_OUT_SIMPLE, tr!("Expand {} in every device", k.label()))).clicked() {
                         actions.push(Action::ToggleKindEverywhere(*k, true));
                         ui.close();
                     }
-                    if ui.button(format!("{}  Collapse {} in every device", ph::ARROWS_IN_SIMPLE, k.label())).clicked() {
+                    if ui.button(format!("{}  {}", ph::ARROWS_IN_SIMPLE, tr!("Collapse {} in every device", k.label()))).clicked() {
                         actions.push(Action::ToggleKindEverywhere(*k, false));
                         ui.close();
                     }
-                    if on && ui.button(format!("{}  Hide {}", ph::EYE_SLASH, k.label())).clicked() {
+                    if on && ui.button(format!("{}  {}", ph::EYE_SLASH, tr!("Hide {}", k.label()))).clicked() {
                         actions.push(Action::HideKind(*k));
                         ui.close();
                     }
@@ -1031,8 +1065,8 @@ impl DMonitorApp {
             // Devices menu
             let view = &mut self.cfg.view;
             let before = (view.hw_kinds.clone(), view.hidden_hw.clone());
-            ui.menu_button(format!("{}  Devices", ph::DESKTOP_TOWER), |ui| {
-                ui.label(RichText::new("Categories").size(11.0).color(TEXT_FAINT));
+            ui.menu_button(format!("{}  {}", ph::DESKTOP_TOWER, t("Devices")), |ui| {
+                ui.label(RichText::new(t("Categories")).size(11.0).color(TEXT_FAINT));
                 for hk in HardwareKind::ALL {
                     if !snap.hardware.iter().any(|h| h.kind == hk) {
                         continue;
@@ -1047,7 +1081,7 @@ impl DMonitorApp {
                     }
                 }
                 ui.separator();
-                ui.label(RichText::new("Devices").size(11.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Devices")).size(11.0).color(TEXT_FAINT));
                 for hw in &snap.hardware {
                     let mut on = !view.hidden_hw.contains(&hw.id);
                     if ui.checkbox(&mut on, format!("{}  {}", hw_icon(hw.kind), hw.name)).changed() {
@@ -1062,16 +1096,16 @@ impl DMonitorApp {
             if before != (view.hw_kinds.clone(), view.hidden_hw.clone()) {
                 self.mark_dirty();
             }
-            if icon_button(ui, ph::ARROWS_OUT_SIMPLE, "Expand everything  (Ctrl+E)", false).clicked() {
+            if icon_button(ui, ph::ARROWS_OUT_SIMPLE, t("Expand everything  (Ctrl+E)"), false).clicked() {
                 self.cfg.view.set_all_open(true);
                 self.mark_dirty();
             }
-            if icon_button(ui, ph::ARROWS_IN_SIMPLE, "Collapse all groups  (Ctrl+Shift+E)", false).clicked() {
+            if icon_button(ui, ph::ARROWS_IN_SIMPLE, t("Collapse all groups  (Ctrl+Shift+E)"), false).clicked() {
                 self.cfg.view.set_all_open(false);
                 self.mark_dirty();
             }
             let hidden = self.cfg.view.hidden_sensors.len() + self.cfg.view.hidden_hw.len();
-            if hidden > 0 && small_button(ui, &format!("{}  {} hidden · show", ph::EYE, hidden), "Unhide all hidden devices and sensors").clicked() {
+            if hidden > 0 && small_button(ui, &format!("{}  {}", ph::EYE, tr!("{} hidden · show", hidden)), t("Unhide all hidden devices and sensors")).clicked() {
                 self.cfg.view.hidden_sensors.clear();
                 self.cfg.view.hidden_hw.clear();
                 self.mark_dirty();
@@ -1093,7 +1127,7 @@ impl DMonitorApp {
 
         if snap.tick == 0 {
             ui.centered_and_justified(|ui| {
-                ui.label(RichText::new(format!("{}  Reading sensors…", ph::SPINNER)).size(16.0).color(TEXT_DIM));
+                ui.label(RichText::new(format!("{}  {}", ph::SPINNER, t("Reading sensors…"))).size(16.0).color(TEXT_DIM));
             });
             return;
         }
@@ -1115,9 +1149,9 @@ impl DMonitorApp {
             self.table_header(ui, hrect, &lay, 0.0);
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new(format!("{}  No sensors match the current view", ph::FUNNEL)).size(15.0).color(TEXT_DIM));
+                ui.label(RichText::new(format!("{}  {}", ph::FUNNEL, t("No sensors match the current view"))).size(15.0).color(TEXT_DIM));
                 ui.add_space(6.0);
-                if ui.button("Reset view").clicked() {
+                if ui.button(t("Reset view")).clicked() {
                     self.cfg.view = ViewState::default();
                     self.search.clear();
                     self.mark_dirty();
@@ -1151,11 +1185,11 @@ impl DMonitorApp {
                             p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::same(2), WARN);
                             caret(p, rect.left() + 12.0, rect.center().y, *open);
                             p.text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, ph::STAR, font(16.0), WARN);
-                            p.text(pos2(rect.left() + 52.0, rect.center().y), Align2::LEFT_CENTER, "Favorites", font_sb(14.0), TEXT);
+                            p.text(pos2(rect.left() + 52.0, rect.center().y), Align2::LEFT_CENTER, t("Favorites"), font_sb(14.0), TEXT);
                             p.text(
                                 pos2(rect.right() - 12.0, rect.center().y),
                                 Align2::RIGHT_CENTER,
-                                format!("{} pinned  ·  drag to reorder", count),
+                                tr!("{} pinned  ·  drag to reorder", count),
                                 font(12.0),
                                 TEXT_FAINT,
                             );
@@ -1204,8 +1238,8 @@ impl DMonitorApp {
                         }
                         let resp = if self.row_drag.is_none() {
                             match &hw.tooltip {
-                                Some(t) => resp.on_hover_text(format!("{}\n{}\nDrag to move the device", hw.name, t)),
-                                None => resp.on_hover_text("Drag to move the device"),
+                                Some(tip) => resp.on_hover_text(format!("{}\n{}\n{}", hw.name, tip, t("Drag to move the device"))),
+                                None => resp.on_hover_text(t("Drag to move the device")),
                             }
                         } else {
                             resp
@@ -1214,37 +1248,37 @@ impl DMonitorApp {
                             actions.push(Action::ToggleOpen(hw.id.clone(), !open));
                         }
                         resp.context_menu(|ui| {
-                            if ui.button(format!("{}  Expand all groups", ph::ARROWS_OUT_SIMPLE)).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROWS_OUT_SIMPLE, t("Expand all groups"))).clicked() {
                                 actions.push(Action::SetHwGroupsOpen(hw.id.clone(), true));
                                 ui.close();
                             }
-                            if ui.button(format!("{}  Collapse all groups", ph::ARROWS_IN_SIMPLE)).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROWS_IN_SIMPLE, t("Collapse all groups"))).clicked() {
                                 actions.push(Action::SetHwGroupsOpen(hw.id.clone(), false));
                                 ui.close();
                             }
                             ui.separator();
-                            if ui.button(format!("{}  Move up", ph::ARROW_UP)).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROW_UP, t("Move up"))).clicked() {
                                 actions.push(Action::MoveHw(hw.id.clone(), -1));
                                 ui.close();
                             }
-                            if ui.button(format!("{}  Move down", ph::ARROW_DOWN)).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROW_DOWN, t("Move down"))).clicked() {
                                 actions.push(Action::MoveHw(hw.id.clone(), 1));
                                 ui.close();
                             }
-                            if ui.button(format!("{}  Reset device & type order", ph::ARROW_COUNTER_CLOCKWISE)).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROW_COUNTER_CLOCKWISE, t("Reset device & type order"))).clicked() {
                                 actions.push(Action::ResetOrder);
                                 ui.close();
                             }
                             ui.separator();
-                            if ui.button(format!("{}  Show only this device", ph::FUNNEL)).clicked() {
+                            if ui.button(format!("{}  {}", ph::FUNNEL, t("Show only this device"))).clicked() {
                                 actions.push(Action::SoloHw(hw.id.clone()));
                                 ui.close();
                             }
-                            if ui.button(format!("{}  Hide device", ph::EYE_SLASH)).clicked() {
+                            if ui.button(format!("{}  {}", ph::EYE_SLASH, t("Hide device"))).clicked() {
                                 actions.push(Action::HideHw(hw.id.clone()));
                                 ui.close();
                             }
-                            if ui.button(format!("{}  Copy name", ph::COPY)).clicked() {
+                            if ui.button(format!("{}  {}", ph::COPY, t("Copy name"))).clicked() {
                                 actions.push(Action::CopyText(hw.name.clone()));
                                 ui.close();
                             }
@@ -1272,17 +1306,17 @@ impl DMonitorApp {
                         if resp.drag_started() {
                             new_drag = Some(RowDrag {
                                 item: DragItem::Group(hw.id.clone(), g.kind),
-                                label: format!("{}  (all devices)", g.kind.label()),
+                                label: tr!("{}  (all devices)", g.kind.label()),
                                 icon: kind_icon(g.kind),
                                 color: kind_color(g.kind),
                             });
                         }
                         let resp = if self.row_drag.is_none() {
-                            resp.on_hover_text(format!(
-                                "Click: expand / collapse\nShift + click: {} {} in every device\nDrag: change the order of sensor types",
-                                if *open { "collapse" } else { "expand" },
-                                g.kind.label()
-                            ))
+                            resp.on_hover_text(if *open {
+                                tr!("Click: expand / collapse\nShift + click: collapse {} in every device\nDrag: change the order of sensor types", g.kind.label())
+                            } else {
+                                tr!("Click: expand / collapse\nShift + click: expand {} in every device\nDrag: change the order of sensor types", g.kind.label())
+                            })
                         } else {
                             resp
                         };
@@ -1294,25 +1328,25 @@ impl DMonitorApp {
                             }
                         }
                         resp.context_menu(|ui| {
-                            if ui.button(format!("{}  Expand {} everywhere", ph::ARROWS_OUT_SIMPLE, g.kind.label())).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROWS_OUT_SIMPLE, tr!("Expand {} everywhere", g.kind.label()))).clicked() {
                                 actions.push(Action::ToggleKindEverywhere(g.kind, true));
                                 ui.close();
                             }
-                            if ui.button(format!("{}  Collapse {} everywhere", ph::ARROWS_IN_SIMPLE, g.kind.label())).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROWS_IN_SIMPLE, tr!("Collapse {} everywhere", g.kind.label()))).clicked() {
                                 actions.push(Action::ToggleKindEverywhere(g.kind, false));
                                 ui.close();
                             }
                             ui.separator();
-                            if ui.button(format!("{}  Show only {}", ph::FUNNEL, g.kind.label())).clicked() {
+                            if ui.button(format!("{}  {}", ph::FUNNEL, tr!("Show only {}", g.kind.label()))).clicked() {
                                 actions.push(Action::SoloKind(g.kind));
                                 ui.close();
                             }
-                            if ui.button(format!("{}  Hide {}", ph::EYE_SLASH, g.kind.label())).clicked() {
+                            if ui.button(format!("{}  {}", ph::EYE_SLASH, tr!("Hide {}", g.kind.label()))).clicked() {
                                 actions.push(Action::HideKind(g.kind));
                                 ui.close();
                             }
                             ui.separator();
-                            if ui.button(format!("{}  Reset device & type order", ph::ARROW_COUNTER_CLOCKWISE)).clicked() {
+                            if ui.button(format!("{}  {}", ph::ARROW_COUNTER_CLOCKWISE, t("Reset device & type order"))).clicked() {
                                 actions.push(Action::ResetOrder);
                                 ui.close();
                             }
@@ -1341,7 +1375,7 @@ impl DMonitorApp {
                             new_drag = Some(RowDrag { item: DragItem::Fav(s.id.clone()), label: s.name.clone(), icon: ph::STAR, color: WARN });
                         }
                         zebra = !zebra;
-                        let resp = if self.row_drag.is_none() { resp.on_hover_text(format!("{}\nDrag to reorder favorites", hw.name)) } else { resp };
+                        let resp = if self.row_drag.is_none() { resp.on_hover_text(format!("{}\n{}", hw.name, t("Drag to reorder favorites"))) } else { resp };
                         self.sensor_interactions(resp, s, false, &mut actions);
                     }
                 }
@@ -1423,7 +1457,7 @@ impl DMonitorApp {
         bg.context_menu(|ui| self.columns_menu(ui));
 
         let painter = ui.painter_at(hrect);
-        painter.text(pos2(left + 14.0, cy), Align2::LEFT_CENTER, "SENSOR", hf.clone(), TEXT_FAINT);
+        painter.text(pos2(left + 14.0, cy), Align2::LEFT_CENTER, t("SENSOR"), hf.clone(), TEXT_FAINT);
 
         // Column titles (draggable)
         for (id, x, w) in &lay.cols {
@@ -1449,7 +1483,7 @@ impl DMonitorApp {
                 self.col_drag = Some(*id);
             }
             let resp = if self.col_drag.is_none() {
-                resp.on_hover_text("Drag to move the column  ·  drag its edge to resize  ·  double-click the edge to auto-fit  ·  right-click for options")
+                resp.on_hover_text(t("Drag to move the column  ·  drag its edge to resize  ·  double-click the edge to auto-fit  ·  right-click for options"))
             } else {
                 resp
             };
@@ -1480,12 +1514,11 @@ impl DMonitorApp {
                 let cols = &mut self.cfg.view.columns;
                 match id {
                     None => {
-                        cols.fill = false;
-                        cols.name_width = (lay.name_w + dx).clamp(NAME_MIN_W, 1600.0).round();
+                        cols.name_width = (cols.name_width + dx / lay.scale(None)).clamp(NAME_MIN_W, 1600.0);
                     }
                     Some(cid) => {
                         let cur = cols.list.iter().find(|c| c.id == cid).map(|c| c.width).unwrap_or(100.0);
-                        cols.set_width(cid, cur + dx);
+                        cols.set_width(cid, cur + dx / lay.scale(Some(cid)));
                     }
                 }
             }
@@ -1493,10 +1526,11 @@ impl DMonitorApp {
                 self.auto_fit(id);
             }
             if resp.drag_stopped() || resp.double_clicked() {
+                self.cfg.view.columns.round_widths();
                 self.mark_dirty();
             }
             if !resp.dragged() {
-                let _ = resp.on_hover_text("Drag to resize  ·  double-click to fit the content");
+                let _ = resp.on_hover_text(t("Drag to resize  ·  double-click to fit the content"));
             }
         }
 
@@ -1539,7 +1573,7 @@ impl DMonitorApp {
 
     fn columns_menu(&mut self, ui: &mut Ui) {
         let before = self.cfg.view.columns.clone();
-        ui.label(RichText::new("Columns  ·  order & visibility").size(11.5).color(TEXT_DIM));
+        ui.label(RichText::new(t("Columns  ·  order & visibility")).size(11.5).color(TEXT_DIM));
         let ids: Vec<ColumnId> = self.cfg.view.columns.list.iter().map(|c| c.id).collect();
         let n = ids.len();
         egui::Grid::new("columns-menu-grid").num_columns(3).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
@@ -1548,29 +1582,30 @@ impl DMonitorApp {
                 if let Some(c) = cols.get_mut(id) {
                     ui.checkbox(&mut c.visible, id.title());
                 }
-                if ui.add_enabled(i > 0, egui::Button::new(ph::ARROW_LEFT).small()).on_hover_text("Move left").clicked() {
+                if ui.add_enabled(i > 0, egui::Button::new(ph::ARROW_LEFT).small()).on_hover_text(t("Move left")).clicked() {
                     cols.shift(id, -1);
                 }
-                if ui.add_enabled(i + 1 < n, egui::Button::new(ph::ARROW_RIGHT).small()).on_hover_text("Move right").clicked() {
+                if ui.add_enabled(i + 1 < n, egui::Button::new(ph::ARROW_RIGHT).small()).on_hover_text(t("Move right")).clicked() {
                     cols.shift(id, 1);
                 }
                 ui.end_row();
             }
         });
         ui.separator();
-        ui.checkbox(&mut self.cfg.view.columns.fill, "Stretch sensor column to window width");
-        if ui.button(format!("{}  Auto-fit all columns", ph::ARROWS_HORIZONTAL)).clicked() {
+        ui.checkbox(&mut self.cfg.view.columns.stretch, t("Stretch columns to the window width"))
+            .on_hover_text(t("Wide windows: every column grows proportionally, the history graph the most.\nThe widths you set act as minimums."));
+        if ui.button(format!("{}  {}", ph::ARROWS_HORIZONTAL, t("Auto-fit all columns"))).clicked() {
             self.auto_fit(None);
             for id in ColumnId::ALL {
                 self.auto_fit(Some(id));
             }
             ui.close();
         }
-        if ui.button(format!("{}  Reset column layout", ph::ARROW_COUNTER_CLOCKWISE)).clicked() {
+        if ui.button(format!("{}  {}", ph::ARROW_COUNTER_CLOCKWISE, t("Reset column layout"))).clicked() {
             self.cfg.view.columns = crate::config::Columns::default();
             ui.close();
         }
-        ui.label(RichText::new("Tip: drag column titles to reorder, drag their edges to resize.").size(11.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Tip: drag column titles to reorder, drag their edges to resize.")).size(11.0).color(TEXT_FAINT));
         if before != self.cfg.view.columns {
             self.mark_dirty();
         }
@@ -1582,7 +1617,6 @@ impl DMonitorApp {
         match id {
             None => {
                 if self.fit_last.name > 0.0 {
-                    cols.fill = false;
                     cols.name_width = (self.fit_last.name + 18.0).clamp(NAME_MIN_W, 1600.0).round();
                 }
             }
@@ -1716,21 +1750,21 @@ impl DMonitorApp {
         let fav = self.cfg.favorites.iter().any(|f| *f == s.id);
         let value = self.fmt(s, s.value);
         resp.context_menu(|ui| {
-            let label = if fav { format!("{}  Unpin from Favorites", ph::STAR) } else { format!("{}  Pin to Favorites", ph::STAR) };
+            let label = format!("{}  {}", ph::STAR, if fav { t("Unpin from Favorites") } else { t("Pin to Favorites") });
             if ui.button(label).clicked() {
                 actions.push(Action::ToggleFavorite(s.id.clone()));
                 ui.close();
             }
-            if ui.button(format!("{}  Show graph", ph::CHART_LINE)).clicked() {
+            if ui.button(format!("{}  {}", ph::CHART_LINE, t("Show graph"))).clicked() {
                 actions.push(Action::Select(s.id.clone()));
                 ui.close();
             }
-            if ui.button(format!("{}  Copy value", ph::COPY)).clicked() {
+            if ui.button(format!("{}  {}", ph::COPY, t("Copy value"))).clicked() {
                 actions.push(Action::CopyText(format!("{}: {}", s.name, value)));
                 ui.close();
             }
             ui.separator();
-            if ui.button(format!("{}  Hide sensor", ph::EYE_SLASH)).clicked() {
+            if ui.button(format!("{}  {}", ph::EYE_SLASH, t("Hide sensor"))).clicked() {
                 actions.push(Action::HideSensor(s.id.clone()));
                 ui.close();
             }
@@ -1750,17 +1784,17 @@ impl DMonitorApp {
             ui.label(RichText::new(&s.name).font(font_sb(15.0)).color(TEXT));
             ui.label(RichText::new(format!("·  {}", hw.name)).size(12.5).color(TEXT_DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_button(ui, ph::X, "Close  (Esc)", false).clicked() {
+                if icon_button(ui, ph::X, t("Close  (Esc)"), false).clicked() {
                     self.selected = None;
                 }
                 let fav = self.cfg.favorites.iter().any(|x| *x == s.id);
-                if icon_button(ui, ph::STAR, if fav { "Unpin from Favorites" } else { "Pin to Favorites" }, fav).clicked() {
+                if icon_button(ui, ph::STAR, if fav { t("Unpin from Favorites") } else { t("Pin to Favorites") }, fav).clicked() {
                     let ctx = ui.ctx().clone();
                     self.apply(Action::ToggleFavorite(s.id.clone()), &ctx);
                 }
                 ui.add_space(10.0);
                 for (label, v) in [("AVG", s.stats.avg), ("MAX", s.stats.max), ("MIN", s.stats.min), ("NOW", s.value)].iter() {
-                    stat_chip(ui, label, &self.fmt(s, *v), if *label == "NOW" { c } else { TEXT });
+                    stat_chip(ui, t(label), &self.fmt(s, *v), if *label == "NOW" { c } else { TEXT });
                 }
             });
         });
@@ -1777,14 +1811,14 @@ impl DMonitorApp {
         if let Some(mut d) = self.save_dialog.take() {
             let mut keep = true;
             let mut save = false;
-            egui::Window::new("Save view as template")
+            egui::Window::new(t("Save view as template"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, vec2(0.0, -60.0))
                 .show(ctx, |ui| {
-                    ui.label(RichText::new("Saves visible types, devices, order, expanded groups, hidden sensors and the column layout.").color(TEXT_DIM).size(12.0));
+                    ui.label(RichText::new(t("Saves visible types, devices, order, expanded groups, hidden sensors and the column layout.")).color(TEXT_DIM).size(12.0));
                     ui.add_space(6.0);
-                    let r = ui.add(egui::TextEdit::singleline(&mut d.name).hint_text("Template name, e.g. \"Gaming temps\"").desired_width(320.0));
+                    let r = ui.add(egui::TextEdit::singleline(&mut d.name).hint_text(t("Template name, e.g. \"Gaming temps\"")).desired_width(320.0));
                     if d.focus {
                         r.request_focus();
                         d.focus = false;
@@ -1793,7 +1827,7 @@ impl DMonitorApp {
                         save = true;
                     }
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Icon").size(11.5).color(TEXT_FAINT));
+                    ui.label(RichText::new(t("Icon")).size(11.5).color(TEXT_FAINT));
                     ui.horizontal_wrapped(|ui| {
                         for ic in TEMPLATE_ICONS {
                             if pill(ui, ic, d.icon == *ic, ACCENT).clicked() {
@@ -1803,10 +1837,10 @@ impl DMonitorApp {
                     });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new("Save").color(Color32::BLACK)).fill(ACCENT)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(t("Save")).color(Color32::BLACK)).fill(ACCENT)).clicked() {
                             save = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t("Cancel")).clicked() {
                             keep = false;
                         }
                     });
@@ -1821,7 +1855,7 @@ impl DMonitorApp {
                         self.cfg.templates.push(t);
                     }
                     self.cfg.active_template = Some(name.clone());
-                    self.toast(format!("Template \"{}\" saved", name), None, false);
+                    self.toast(tr!("Template \"{}\" saved", name), None, false);
                     self.mark_dirty();
                     keep = false;
                 }
@@ -1835,7 +1869,7 @@ impl DMonitorApp {
         if let Some((i, mut name)) = self.rename.take() {
             let mut keep = true;
             let mut ok = false;
-            egui::Window::new("Rename template")
+            egui::Window::new(t("Rename template"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, vec2(0.0, -60.0))
@@ -1846,10 +1880,10 @@ impl DMonitorApp {
                         ok = true;
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Rename").clicked() {
+                        if ui.button(t("Rename")).clicked() {
                             ok = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t("Cancel")).clicked() {
                             keep = false;
                         }
                     });
@@ -1873,7 +1907,7 @@ impl DMonitorApp {
 
         if self.show_settings {
             let mut open = true;
-            egui::Window::new(format!("{}  Settings", ph::GEAR_SIX))
+            egui::Window::new(format!("{}  {}", ph::GEAR_SIX, t("Settings")))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
@@ -1898,11 +1932,12 @@ impl DMonitorApp {
             self.cfg.hot_temp,
             self.cfg.always_on_top,
         );
+        self.language_ui(ui);
         self.hardware_access_ui(ui);
 
-        section(ui, "Sampling");
+        section(ui, t("Sampling"));
         ui.horizontal(|ui| {
-            ui.label("Refresh every");
+            ui.label(t("Refresh every"));
             for ms in [250u64, 500, 1000, 2000, 5000] {
                 let label = if ms < 1000 { format!("{} ms", ms) } else { format!("{} s", ms / 1000) };
                 if ui.selectable_label(self.cfg.refresh_ms == ms, label).clicked() {
@@ -1910,46 +1945,46 @@ impl DMonitorApp {
                 }
             }
         });
-        ui.checkbox(&mut self.cfg.nvml, "Read NVIDIA GPUs through NVML (temperature, power, clocks…)");
-        ui.label(RichText::new("On Optimus laptops polling NVML can keep the dGPU awake.").size(11.0).color(TEXT_FAINT));
+        ui.checkbox(&mut self.cfg.nvml, t("Read NVIDIA GPUs through NVML (temperature, power, clocks…)"));
+        ui.label(RichText::new(t("On Optimus laptops polling NVML can keep the dGPU awake.")).size(11.0).color(TEXT_FAINT));
 
-        section(ui, "Display");
+        section(ui, t("Display"));
         ui.horizontal(|ui| {
-            ui.label("Temperature unit");
+            ui.label(t("Temperature unit"));
             ui.selectable_value(&mut self.cfg.fahrenheit, false, "°C");
             ui.selectable_value(&mut self.cfg.fahrenheit, true, "°F");
         });
-        ui.checkbox(&mut self.cfg.color_values, "Color values by threshold");
+        ui.checkbox(&mut self.cfg.color_values, t("Color values by threshold"));
         ui.horizontal(|ui| {
-            ui.label("Warm from");
+            ui.label(t("Warm from"));
             ui.add(egui::DragValue::new(&mut self.cfg.warn_temp).range(30.0..=120.0).suffix(" °C"));
-            ui.label("Hot from");
+            ui.label(t("Hot from"));
             ui.add(egui::DragValue::new(&mut self.cfg.hot_temp).range(30.0..=130.0).suffix(" °C"));
         });
-        ui.checkbox(&mut self.cfg.show_summaries, "Show device summary in device rows");
-        ui.checkbox(&mut self.cfg.compact, "Compact rows");
-        ui.checkbox(&mut self.cfg.always_on_top, "Always on top");
+        ui.checkbox(&mut self.cfg.show_summaries, t("Show device summary in device rows"));
+        ui.checkbox(&mut self.cfg.compact, t("Compact rows"));
+        ui.checkbox(&mut self.cfg.always_on_top, t("Always on top"));
 
-        section(ui, "Snapshots");
+        section(ui, t("Snapshots"));
         ui.horizontal(|ui| {
             ui.label(RichText::new(self.cfg.snapshot_dir().display().to_string()).size(12.0).color(TEXT_DIM));
         });
         ui.horizontal(|ui| {
-            if ui.button(format!("{}  Change…", ph::FOLDER_OPEN)).clicked() {
+            if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Change…"))).clicked() {
                 if let Some(p) = rfd::FileDialog::new().set_directory(self.cfg.snapshot_dir()).pick_folder() {
                     self.cfg.snapshot_dir = Some(p);
                     self.mark_dirty();
                 }
             }
-            if ui.button("Open folder").clicked() {
+            if ui.button(t("Open folder")).clicked() {
                 let d = self.cfg.snapshot_dir();
                 let _ = std::fs::create_dir_all(&d);
                 win::reveal_in_explorer(&d);
             }
         });
-        ui.checkbox(&mut self.cfg.snapshot_clipboard, "Also copy the image to the clipboard");
+        ui.checkbox(&mut self.cfg.snapshot_clipboard, t("Also copy the image to the clipboard"));
         ui.horizontal(|ui| {
-            ui.label("Resolution");
+            ui.label(t("Resolution"));
             for (s, l) in [(1.0f32, "1×"), (2.0, "2×"), (3.0, "3×")] {
                 if ui.selectable_label((self.cfg.snapshot_scale - s).abs() < 0.01, l).clicked() {
                     self.cfg.snapshot_scale = s;
@@ -1957,16 +1992,16 @@ impl DMonitorApp {
             }
         });
 
-        section(ui, "Logging");
+        section(ui, t("Logging"));
         ui.label(RichText::new(self.cfg.log_dir().display().to_string()).size(12.0).color(TEXT_DIM));
         ui.horizontal(|ui| {
-            if ui.button(format!("{}  Change…", ph::FOLDER_OPEN)).clicked() {
+            if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Change…"))).clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.cfg.log_dir = Some(p);
                     self.mark_dirty();
                 }
             }
-            if ui.button("Open folder").clicked() {
+            if ui.button(t("Open folder")).clicked() {
                 let d = self.cfg.log_dir();
                 let _ = std::fs::create_dir_all(&d);
                 win::reveal_in_explorer(&d);
@@ -1975,9 +2010,9 @@ impl DMonitorApp {
 
         self.crash_settings(ui);
 
-        section(ui, "Templates & data");
+        section(ui, t("Templates & data"));
         ui.horizontal(|ui| {
-            if ui.button("Restore default templates").clicked() {
+            if ui.button(t("Restore default templates")).clicked() {
                 for t in default_templates() {
                     if !self.cfg.templates.iter().any(|x| x.name == t.name) {
                         self.cfg.templates.push(t);
@@ -1985,7 +2020,7 @@ impl DMonitorApp {
                 }
                 self.mark_dirty();
             }
-            if ui.button(RichText::new("Reset all settings").color(HOT)).clicked() {
+            if ui.button(RichText::new(t("Reset all settings")).color(HOT)).clicked() {
                 self.cfg = Config::default();
                 self.monitor.send(Command::SetInterval(Duration::from_millis(self.cfg.refresh_ms)));
                 self.mark_dirty();
@@ -1993,16 +2028,16 @@ impl DMonitorApp {
         });
         let mut portable = crate::config::is_portable();
         if ui
-            .checkbox(&mut portable, "Portable mode (keep settings in dmonitor.json next to the exe)")
-            .on_hover_text("Handy on a USB stick: the app then leaves nothing in %APPDATA%.")
+            .checkbox(&mut portable, t("Portable mode (keep settings in dmonitor.json next to the exe)"))
+            .on_hover_text(t("Handy on a USB stick: the app then leaves nothing in %APPDATA%."))
             .changed()
         {
             match self.cfg.set_portable(portable) {
-                Ok(()) => self.toast(if portable { "Portable mode on" } else { "Settings moved back to %APPDATA%" }, None, false),
-                Err(e) => self.toast(format!("Could not switch: {}", e), None, true),
+                Ok(()) => self.toast(if portable { t("Portable mode on") } else { t("Settings moved back to %APPDATA%") }, None, false),
+                Err(e) => self.toast(tr!("Could not switch: {}", e), None, true),
             }
         }
-        if ui.button(format!("{}  Open config folder", ph::FOLDER_OPEN)).clicked() {
+        if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Open config folder"))).clicked() {
             let d = crate::config::app_dir();
             let _ = std::fs::create_dir_all(&d);
             win::reveal_in_explorer(&d);
@@ -2010,14 +2045,14 @@ impl DMonitorApp {
 
         self.update_settings(ui);
 
-        section(ui, "About");
+        section(ui, t("About"));
         ui.horizontal(|ui| {
             if let Some(t) = &self.logo {
                 ui.add(egui::Image::new(t).fit_to_exact_size(vec2(40.0, 40.0)));
             }
             ui.vertical(|ui| {
                 ui.label(RichText::new(format!("DMonitor {}", env!("CARGO_PKG_VERSION"))).font(font_sb(14.0)));
-                ui.label(RichText::new("Hardware sensors for Windows, written in Rust.").size(12.0).color(TEXT_DIM));
+                ui.label(RichText::new(t("Hardware sensors for Windows, written in Rust.")).size(12.0).color(TEXT_DIM));
             });
         });
 
@@ -2045,21 +2080,35 @@ impl DMonitorApp {
         }
     }
 
+    fn language_ui(&mut self, ui: &mut Ui) {
+        section(ui, t("Language"));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(ph::TRANSLATE).size(16.0).color(TEXT_DIM));
+            for l in crate::i18n::Lang::ALL {
+                if ui.selectable_label(self.cfg.language == l, l.native_name()).clicked() && self.cfg.language != l {
+                    self.cfg.language = l;
+                    crate::i18n::set(l);
+                    self.mark_dirty();
+                }
+            }
+        });
+    }
+
     fn hardware_access_ui(&mut self, ui: &mut Ui) {
         use crate::providers::pawnio;
-        section(ui, "Hardware access");
+        section(ui, t("Hardware access"));
         let ok = |b: bool| if b { (ph::CHECK_CIRCLE, OK) } else { (ph::WARNING, WARN) };
         let (i, c) = ok(self.elevated);
         ui.horizontal(|ui| {
             ui.label(RichText::new(i).color(c));
-            ui.label(if self.elevated { "Running as administrator" } else { "Not running as administrator" });
-            if !self.elevated && ui.button(format!("{}  Restart as administrator", ph::SHIELD)).clicked() && win::restart_elevated() {
+            ui.label(if self.elevated { t("Running as administrator") } else { t("Not running as administrator") });
+            if !self.elevated && ui.button(format!("{}  {}", ph::SHIELD, t("Restart as administrator"))).clicked() && win::restart_elevated() {
                 self.cfg.save();
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
         let before = self.cfg.run_as_admin;
-        ui.checkbox(&mut self.cfg.run_as_admin, "Always start as administrator (recommended)");
+        ui.checkbox(&mut self.cfg.run_as_admin, t("Always start as administrator (recommended)"));
         if before != self.cfg.run_as_admin {
             self.mark_dirty();
         }
@@ -2072,15 +2121,15 @@ impl DMonitorApp {
         });
         if !installed {
             ui.label(
-                RichText::new("PawnIO is a signed, open-source driver (pawnio.eu). DMonitor uses it read-only for per-core CPU temperatures, VID and power limits.")
+                RichText::new(t("PawnIO is a signed, open-source driver (pawnio.eu). DMonitor uses it read-only for per-core CPU temperatures, VID and power limits."))
                     .size(11.5)
                     .color(TEXT_FAINT),
             );
-            if ui.button(format!("{}  Install PawnIO driver (winget)…", ph::DOWNLOAD_SIMPLE)).clicked() {
+            if ui.button(format!("{}  {}", ph::DOWNLOAD_SIMPLE, t("Install PawnIO driver (winget)…"))).clicked() {
                 if pawnio::launch_installer() {
-                    self.toast("PawnIO setup opened in a console window. Restart DMonitor when it has finished.", None, false);
+                    self.toast(t("PawnIO setup opened in a console window. Restart DMonitor when it has finished."), None, false);
                 } else {
-                    self.toast("Could not start winget", None, true);
+                    self.toast(t("Could not start winget"), None, true);
                 }
             }
         }
@@ -2091,20 +2140,20 @@ impl DMonitorApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
             let live = snap.tick > 0;
-            ui.label(RichText::new(format!("{} {}", ph::CIRCLE, if live { "Live" } else { "Starting" })).size(12.0).color(if live { OK } else { WARN }));
+            ui.label(RichText::new(format!("{} {}", ph::CIRCLE, if live { t("Live") } else { t("Starting") })).size(12.0).color(if live { OK } else { WARN }));
             ui.label(
-                RichText::new(format!("every {:.2} s  ·  sample {:.0} ms", self.cfg.refresh_ms as f64 / 1000.0, snap.sample_ms))
+                RichText::new(tr!("every {} s  ·  sample {} ms", format!("{:.2}", self.cfg.refresh_ms as f64 / 1000.0), format!("{:.0}", snap.sample_ms)))
                     .size(12.0)
                     .color(TEXT_FAINT),
             );
             let count: usize = snap.hardware.iter().flat_map(|h| &h.groups).map(|g| g.sensors.iter().map(|s| 1 + s.children.len()).sum::<usize>()).sum();
-            ui.label(RichText::new(format!("{} devices  ·  {} sensors", snap.hardware.len(), count)).size(12.0).color(TEXT_FAINT));
+            ui.label(RichText::new(tr!("{} devices  ·  {} sensors", snap.hardware.len(), count)).size(12.0).color(TEXT_FAINT));
             if self.elevated {
-                ui.label(RichText::new(format!("{} Administrator", ph::SHIELD_CHECK)).size(12.0).color(TEXT_FAINT));
+                ui.label(RichText::new(format!("{} {}", ph::SHIELD_CHECK, t("Administrator"))).size(12.0).color(TEXT_FAINT));
             } else {
                 let r = ui
-                    .add(egui::Label::new(RichText::new(format!("{} Run as administrator", ph::SHIELD)).size(12.0).color(TEXT_DIM)).sense(Sense::click()))
-                    .on_hover_text("Restart DMonitor elevated. Not required on most systems, but some vendor interfaces only answer to admin processes.");
+                    .add(egui::Label::new(RichText::new(format!("{} {}", ph::SHIELD, t("Run as administrator"))).size(12.0).color(TEXT_DIM)).sense(Sense::click()))
+                    .on_hover_text(t("Restart DMonitor elevated. Not required on most systems, but some vendor interfaces only answer to admin processes."));
                 if r.clicked() && win::restart_elevated() {
                     self.cfg.save();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2112,8 +2161,8 @@ impl DMonitorApp {
             }
             if !crate::providers::pawnio::msr_active() && crate::providers::pawnio::is_intel_cpu() {
                 let r = ui
-                    .add(egui::Label::new(RichText::new(format!("{} Per-core temps off", ph::THERMOMETER_HOT)).size(12.0).color(WARN)).sense(Sense::click()))
-                    .on_hover_text(format!("{}\nClick for details (Settings → Hardware access)", crate::providers::pawnio::status()));
+                    .add(egui::Label::new(RichText::new(format!("{} {}", ph::THERMOMETER_HOT, t("Per-core temps off"))).size(12.0).color(WARN)).sense(Sense::click()))
+                    .on_hover_text(tr!("{}\nClick for details (Settings → Hardware access)", crate::providers::pawnio::status()));
                 if r.clicked() {
                     self.show_settings = true;
                 }
@@ -2130,26 +2179,26 @@ impl DMonitorApp {
                             )
                             .sense(Sense::click()),
                         )
-                        .on_hover_text("Click to open the log folder");
+                        .on_hover_text(t("Click to open the log folder"));
                     if r.clicked() {
                         win::reveal_in_explorer(p);
                     }
                 }
                 None => {
-                    ui.label(RichText::new("Logging off (F5)").size(12.0).color(TEXT_FAINT));
+                    ui.label(RichText::new(t("Logging off (F5)")).size(12.0).color(TEXT_FAINT));
                 }
             }
             let armed = self.crash_status.armed;
             let r = ui
                 .add(
                     egui::Label::new(
-                        RichText::new(format!("{} Crash watch{}", ph::HEARTBEAT, if armed { "" } else { " off" }))
+                        RichText::new(format!("{} {}", ph::HEARTBEAT, if armed { t("Crash watch") } else { t("Crash watch off") }))
                             .size(12.0)
                             .color(if armed { OK } else { TEXT_FAINT }),
                     )
                     .sense(Sense::click()),
                 )
-                .on_hover_text(format!("{}\nClick to open Crash Watch", self.crash_status.status));
+                .on_hover_text(tr!("{}\nClick to open Crash Watch", self.crash_status.status_text()));
             if r.clicked() {
                 self.crash_open = true;
                 self.crash_list = crate::crash::list();
@@ -2181,15 +2230,15 @@ impl DMonitorApp {
                         ui.label(RichText::new(if t.error { ph::WARNING } else { ph::CHECK_CIRCLE }).size(16.0).color(if t.error { HOT } else { OK }));
                         ui.label(RichText::new(&t.text).color(TEXT).size(13.0));
                         if let Some(p) = &t.path {
-                            if ui.link("Show").clicked() {
+                            if ui.link(crate::i18n::t("Show")).clicked() {
                                 open_path = Some(p.clone());
                             }
                         }
-                        if t.update && ui.link("Details").clicked() {
+                        if t.update && ui.link(crate::i18n::t("Details")).clicked() {
                             open_update = true;
                         }
                         if let Some(id) = &t.incident {
-                            if ui.link("View report").clicked() {
+                            if ui.link(crate::i18n::t("View report")).clicked() {
                                 open_incident = Some(id.clone());
                             }
                         }
@@ -2232,10 +2281,10 @@ impl eframe::App for DMonitorApp {
             self.snapping = false;
             match res {
                 Ok(p) => {
-                    let msg = if self.cfg.snapshot_clipboard { "Snapshot saved & copied to clipboard" } else { "Snapshot saved" };
+                    let msg = if self.cfg.snapshot_clipboard { t("Snapshot saved & copied to clipboard") } else { t("Snapshot saved") };
                     self.toast(msg, Some(p), false);
                 }
-                Err(e) => self.toast(format!("Snapshot failed: {}", e), None, true),
+                Err(e) => self.toast(tr!("Snapshot failed: {}", e), None, true),
             }
         }
         if self.last_on_top != Some(self.cfg.always_on_top) {
@@ -2405,7 +2454,7 @@ fn big_chart(ui: &Ui, rect: Rect, data: &[f32], color: Color32, unit: Unit, f: b
     p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(0x0E, 0x13, 0x1C));
     let plot = Rect::from_min_max(pos2(rect.left() + 64.0, rect.top() + 10.0), pos2(rect.right() - 12.0, rect.bottom() - 22.0));
     if data.len() < 2 {
-        p.text(rect.center(), Align2::CENTER_CENTER, "Collecting history…", font(13.0), TEXT_FAINT);
+        p.text(rect.center(), Align2::CENTER_CENTER, t("Collecting history…"), font(13.0), TEXT_FAINT);
         return;
     }
     let disp: Vec<f64> = data.iter().map(|v| unit.display_value(*v as f64, f)).collect();
@@ -2446,7 +2495,7 @@ fn big_chart(ui: &Ui, rect: Rect, data: &[f32], color: Color32, unit: Unit, f: b
     p.add(egui::Shape::line(pts.clone(), Stroke::new(1.8, color)));
     let secs = (n as f64 - 1.0) * refresh_ms as f64 / 1000.0;
     p.text(pos2(plot.left(), plot.bottom() + 12.0), Align2::LEFT_CENTER, format!("−{}", fmt_dur(secs)), font(11.0), TEXT_FAINT);
-    p.text(pos2(plot.right(), plot.bottom() + 12.0), Align2::RIGHT_CENTER, "now", font(11.0), TEXT_FAINT);
+    p.text(pos2(plot.right(), plot.bottom() + 12.0), Align2::RIGHT_CENTER, t("now"), font(11.0), TEXT_FAINT);
     if let Some(h) = hover {
         if plot.x_range().contains(h.x) {
             let i = (((h.x - plot.left()) / step).round() as usize).min(n - 1);

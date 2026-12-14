@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
 mod app;
 mod config;
 mod crash;
@@ -88,6 +90,7 @@ fn export_logo(dir: &std::path::Path) {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    i18n::set(config::Config::load().language);
     if args.iter().any(|a| a == "--dump" || a == "--dump-file") {
         let file = args.iter().position(|a| a == "--dump-file").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
         dump(file);
@@ -126,7 +129,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    // Start elevated by default (like HWMonitor): per-core CPU sensors need administrator rights.
+    // Start elevated by default: per-core CPU sensors need administrator rights.
     // If the UAC prompt is declined, DMonitor simply continues without them.
     if !args.iter().any(|a| a == "--no-elevate") && !providers::win::is_elevated() && config::Config::load().run_as_admin {
         let mut pass: Vec<String> = args.iter().skip(1).cloned().collect();
@@ -152,14 +155,20 @@ fn main() -> eframe::Result {
         let pm = logo::render(256, true);
         egui::IconData { rgba: logo::rgba(&pm), width: 256, height: 256 }
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("DMonitor")
-            .with_app_id("DMonitor")
-            .with_inner_size([1040.0, 860.0])
-            .with_min_inner_size([720.0, 420.0])
-            .with_icon(icon),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("DMonitor")
+        .with_app_id("DMonitor")
+        .with_inner_size([1040.0, 860.0])
+        .with_min_inner_size([720.0, 420.0])
+        .with_icon(icon);
+    // Developer testing: DMONITOR_TEST_WINDOW=<w>x<h> opens a window of that size without taking
+    // the keyboard focus, so layout checks do not disturb whoever is using the PC.
+    if let Some((w, h)) = std::env::var("DMONITOR_TEST_WINDOW").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+    }) {
+        viewport = viewport.with_inner_size([w, h]).with_active(false);
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("DMonitor", options, Box::new(|cc| Ok(Box::new(app::DMonitorApp::new(cc)))))
 }

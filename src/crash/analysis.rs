@@ -3,6 +3,7 @@
 
 use super::events::WinEvent;
 use super::recorder::Recording;
+use crate::i18n::t;
 use crate::model::{HardwareKind, SensorKind, Unit};
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +27,7 @@ pub enum IncidentKind {
 
 impl IncidentKind {
     pub fn label(self) -> &'static str {
-        match self {
+        t(match self {
             IncidentKind::SystemCrash => "Blue screen",
             IncidentKind::UnexpectedShutdown => "Unexpected shutdown",
             IncidentKind::HardwareError => "Hardware error",
@@ -34,7 +35,7 @@ impl IncidentKind {
             IncidentKind::GpuReset => "GPU driver reset",
             IncidentKind::LowMemory => "Out of memory",
             IncidentKind::DMonitorCrash => "DMonitor crash",
-        }
+        })
     }
 }
 
@@ -188,6 +189,7 @@ fn parse_hex(s: &str) -> u32 {
     u64::from_str_radix(t.split(|c: char| !c.is_ascii_hexdigit()).next().unwrap_or("0"), 16).unwrap_or(0) as u32
 }
 
+/// Stop code name and the (English) hint; translate the hint with `t` where it is shown.
 pub fn bugcheck_info(code: u32) -> (&'static str, &'static str) {
     const GPU: &str = "Graphics driver or GPU: update or clean-install the GPU driver, undo GPU overclock/undervolt, check GPU temperatures and power.";
     const HW: &str = "Hardware instability: CPU/RAM overclock or undervolt, too low voltage, overheating, or a failing component.";
@@ -271,55 +273,57 @@ fn module_hint(module: &str) -> Option<&'static str> {
     })
 }
 
+/// Event line for the report: (source, text). Sources that name a Windows event
+/// provider stay as they are; the text is in the current UI language.
 pub fn describe(ev: &Ev) -> (String, String) {
     match ev {
         Ev::BugCheck { code, params } => {
             let (name, _) = bugcheck_info(*code);
-            ("Blue screen".into(), format!("Stop code 0x{:08X} {} ({})", code, name, params))
+            (t("Blue screen").into(), tr!("Stop code 0x{} {} ({})", format!("{:08X}", code), name, params))
         }
         Ev::KernelPower { bugcheck, power_button, sleep } => (
             "Kernel-Power 41".into(),
-            format!(
+            tr!(
                 "The system rebooted without cleanly shutting down{}{}{}",
-                if *bugcheck != 0 { format!(" (bugcheck 0x{:X})", bugcheck) } else { String::new() },
-                if *power_button { "; the power button was held down" } else { "" },
-                if *sleep { "; it happened during sleep" } else { "" }
+                if *bugcheck != 0 { tr!(" (bugcheck 0x{})", format!("{:X}", bugcheck)) } else { String::new() },
+                if *power_button { t("; the power button was held down") } else { "" },
+                if *sleep { t("; it happened during sleep") } else { "" }
             ),
         ),
-        Ev::UnexpectedShutdownLogged => ("EventLog 6008".into(), "The previous system shutdown was unexpected".into()),
-        Ev::CleanShutdown => ("Shutdown".into(), "Windows shut down or restarted normally".into()),
-        Ev::Whea { fatal, detail } => (
-            "WHEA".into(),
-            format!("{} hardware error reported{}", if *fatal { "Fatal" } else { "Corrected" }, if detail.is_empty() { String::new() } else { format!(": {}", detail) }),
-        ),
-        Ev::Tdr { driver } => ("Display 4101".into(), format!("Display driver {} stopped responding and was recovered", driver)),
-        Ev::GpuXid { provider, id } => (format!("{} {}", provider, id), "The GPU driver reported an error (Xid)".into()),
+        Ev::UnexpectedShutdownLogged => ("EventLog 6008".into(), t("The previous system shutdown was unexpected").into()),
+        Ev::CleanShutdown => (t("Shutdown").into(), t("Windows shut down or restarted normally").into()),
+        Ev::Whea { fatal, detail } => {
+            let suffix = if detail.is_empty() { String::new() } else { format!(": {}", detail) };
+            ("WHEA".into(), if *fatal { tr!("Fatal hardware error reported{}", suffix) } else { tr!("Corrected hardware error reported{}", suffix) })
+        }
+        Ev::Tdr { driver } => ("Display 4101".into(), tr!("Display driver {} stopped responding and was recovered", driver)),
+        Ev::GpuXid { provider, id } => (format!("{} {}", provider, id), t("The GPU driver reported an error (Xid)").into()),
         Ev::LiveKernel { code } => (
             "LiveKernelEvent".into(),
-            format!(
+            tr!(
                 "Windows recorded a live kernel event {}{}",
                 code,
                 match code.to_ascii_lowercase().as_str() {
-                    "141" => " (GPU engine timeout: the graphics card hung and was reset)",
-                    "117" => " (graphics driver timeout)",
-                    "1b0" => " (graphics driver failure: the GPU driver crashed and was restarted)",
-                    "193" => " (DirectX graphics kernel live dump)",
-                    "15f" => " (connected-standby watchdog)",
-                    "1a1" | "1a8" => " (desktop / win32k watchdog)",
-                    "144" => " (USB 3 driver problem)",
+                    "141" => t(" (GPU engine timeout: the graphics card hung and was reset)"),
+                    "117" => t(" (graphics driver timeout)"),
+                    "1b0" => t(" (graphics driver failure: the GPU driver crashed and was restarted)"),
+                    "193" => t(" (DirectX graphics kernel live dump)"),
+                    "15f" => t(" (connected-standby watchdog)"),
+                    "1a1" | "1a8" => t(" (desktop / win32k watchdog)"),
+                    "144" => t(" (USB 3 driver problem)"),
                     _ => "",
                 }
             ),
         ),
         Ev::AppCrash { app, module, exception, offset } => (
             "Application Error".into(),
-            format!("{} crashed in {} (exception {}, offset {})", app, module, exception, offset),
+            tr!("{} crashed in {} (exception {}, offset {})", app, module, exception, offset),
         ),
-        Ev::AppHang { app } => ("Application Hang".into(), format!("{} stopped responding and was closed", app)),
+        Ev::AppHang { app } => ("Application Hang".into(), tr!("{} stopped responding and was closed", app)),
         Ev::DotNet { text } => (".NET Runtime".into(), text.clone()),
-        Ev::CpuLimited => ("Processor-Power 37".into(), "Firmware limited the CPU speed (thermal or power throttling)".into()),
-        Ev::LowMemory => ("Resource-Exhaustion".into(), "Windows ran low on virtual memory".into()),
-        Ev::DiskError { provider, id } => (format!("{} {}", provider, id), "A storage error was logged".into()),
+        Ev::CpuLimited => ("Processor-Power 37".into(), t("Firmware limited the CPU speed (thermal or power throttling)").into()),
+        Ev::LowMemory => ("Resource-Exhaustion".into(), t("Windows ran low on virtual memory").into()),
+        Ev::DiskError { provider, id } => (format!("{} {}", provider, id), t("A storage error was logged").into()),
     }
 }
 
@@ -409,50 +413,53 @@ fn sensor_findings(rec: &Recording, end_ms: i64, out: &mut Vec<Finding>) -> (Vec
     let gpu_temps = find_cols(rec, |c| c.kind == SensorKind::Temperature && c.hw_kind == HardwareKind::Gpu);
     let ssd_temps = find_cols(rec, |c| c.kind == SensorKind::Temperature && c.hw_kind == HardwareKind::Storage);
 
+    // Whole numbers for the texts (placeholders take no format specs).
+    let n0 = |v: f32| format!("{:.0}", v);
+
     // --- temperatures
     if let Some((name, t)) = hottest(&w, &cpu_temps, w.fin) {
         let peak = hottest(&w, &cpu_temps, w.full).map(|x| x.1).unwrap_or(t);
         if t >= 95.0 {
-            push(out, Severity::Critical, format!("CPU was overheating ({:.0} °C)", t),
-                format!("{} reached {:.0} °C in the last 30 s (5-min peak {:.0} °C). Intel CPUs throttle hard at ~100 °C; overheating can cause freezes and shutdowns. Clean the fans/heatsink, check the cooler mount and thermal paste, use a cooler power profile.", name, t, peak), &mut warnings);
+            push(out, Severity::Critical, tr!("CPU was overheating ({} °C)", n0(t)),
+                tr!("{} reached {} °C in the last 30 s (5-min peak {} °C). Intel CPUs throttle hard at ~100 °C; overheating can cause freezes and shutdowns. Clean the fans/heatsink, check the cooler mount and thermal paste, use a cooler power profile.", name, n0(t), n0(peak)), &mut warnings);
         } else if t >= 90.0 {
-            push(out, Severity::Warning, format!("CPU was running very hot ({:.0} °C)", t),
-                format!("{} was at {:.0} °C right before the event (5-min peak {:.0} °C).", name, t, peak), &mut warnings);
+            push(out, Severity::Warning, tr!("CPU was running very hot ({} °C)", n0(t)),
+                tr!("{} was at {} °C right before the event (5-min peak {} °C).", name, n0(t), n0(peak)), &mut warnings);
         }
         if let Some(lo) = cpu_temps.iter().filter_map(|c| w.min(c.idx, w.last60)).reduce(f32::min) {
             if t - lo >= 20.0 {
-                push(out, Severity::Info, "CPU temperature jumped quickly".into(),
-                    format!("It rose by {:.0} °C within the last minute (sudden heavy load).", t - lo), &mut warnings);
+                push(out, Severity::Info, crate::i18n::t("CPU temperature jumped quickly").into(),
+                    tr!("It rose by {} °C within the last minute (sudden heavy load).", n0(t - lo)), &mut warnings);
             }
         }
     }
     if let Some((name, t)) = hottest(&w, &gpu_temps, w.fin) {
         if t >= 88.0 {
-            push(out, Severity::Critical, format!("GPU was overheating ({:.0} °C)", t),
-                format!("{} reached {:.0} °C in the last 30 s. Improve airflow, clean the cooler, lower the GPU power limit.", name, t), &mut warnings);
+            push(out, Severity::Critical, tr!("GPU was overheating ({} °C)", n0(t)),
+                tr!("{} reached {} °C in the last 30 s. Improve airflow, clean the cooler, lower the GPU power limit.", name, n0(t)), &mut warnings);
         } else if t >= 83.0 {
-            push(out, Severity::Warning, format!("GPU was hot ({:.0} °C)", t), format!("{} was at {:.0} °C right before the event.", name, t), &mut warnings);
+            push(out, Severity::Warning, tr!("GPU was hot ({} °C)", n0(t)), tr!("{} was at {} °C right before the event.", name, n0(t)), &mut warnings);
         }
     }
     if let Some((name, t)) = hottest(&w, &ssd_temps, w.fin) {
         if t >= 80.0 {
-            push(out, Severity::Critical, format!("SSD was overheating ({:.0} °C)", t), format!("{} at {:.0} °C: NVMe drives throttle or drop out when this hot.", name, t), &mut warnings);
+            push(out, Severity::Critical, tr!("SSD was overheating ({} °C)", n0(t)), tr!("{} at {} °C: NVMe drives throttle or drop out when this hot.", name, n0(t)), &mut warnings);
         } else if t >= 72.0 {
-            push(out, Severity::Warning, format!("SSD was hot ({:.0} °C)", t), format!("{} at {:.0} °C (thermal throttling range).", name, t), &mut warnings);
+            push(out, Severity::Warning, tr!("SSD was hot ({} °C)", n0(t)), tr!("{} at {} °C (thermal throttling range).", name, n0(t)), &mut warnings);
         }
     }
 
     // --- GPU limits
     if let Some(c) = by_id_suffix(rec, "/Performance/thermal") {
         if w.max(c, w.fin).unwrap_or(0.0) >= 0.5 {
-            push(out, Severity::Warning, "GPU was thermally throttling".into(), "The NVIDIA driver reported a thermal slowdown in the last 30 s.".into(), &mut warnings);
+            push(out, Severity::Warning, t("GPU was thermally throttling").into(), t("The NVIDIA driver reported a thermal slowdown in the last 30 s.").into(), &mut warnings);
         }
     }
     if let (Some(p), Some(l)) = (by_id_suffix(rec, "/Power/gpu"), by_id_suffix(rec, "/Power/limit")) {
         if let (Some(pw), Some(lim)) = (w.max(p, w.fin), w.max(l, w.fin)) {
             if lim > 0.0 && pw >= lim * 0.97 {
-                push(out, Severity::Info, format!("GPU was at its power limit ({:.0} / {:.0} W)", pw, lim),
-                    "Full power draw right before a crash can point at power delivery (PSU / charger) or an unstable GPU overclock.".into(), &mut warnings);
+                push(out, Severity::Info, tr!("GPU was at its power limit ({} / {} W)", n0(pw), n0(lim)),
+                    t("Full power draw right before a crash can point at power delivery (PSU / charger) or an unstable GPU overclock.").into(), &mut warnings);
             }
         }
     }
@@ -461,8 +468,8 @@ fn sensor_findings(rec: &Recording, end_ms: i64, out: &mut Vec<Finding>) -> (Vec
     if let (Some(clk), Some(load)) = (by_id_suffix(rec, "cpu/Clock/cores"), by_id_suffix(rec, "cpu/Utilization/total")) {
         if let (Some(peak), Some(fin), Some(l)) = (w.max(clk, w.full), w.avg(clk, w.fin), w.avg(load, w.fin)) {
             if l > 50.0 && peak > 0.0 && fin < peak * 0.7 {
-                push(out, Severity::Warning, "CPU clocks dropped under load".into(),
-                    format!("Average clock fell to {:.0} MHz (peak {:.0} MHz) while the CPU was {:.0}% busy: thermal or power throttling.", fin, peak, l), &mut warnings);
+                push(out, Severity::Warning, t("CPU clocks dropped under load").into(),
+                    tr!("Average clock fell to {} MHz (peak {} MHz) while the CPU was {}% busy: thermal or power throttling.", n0(fin), n0(peak), n0(l)), &mut warnings);
             }
         }
     }
@@ -471,22 +478,22 @@ fn sensor_findings(rec: &Recording, end_ms: i64, out: &mut Vec<Finding>) -> (Vec
     if let Some(c) = by_id_suffix(rec, "memory/Utilization/vload") {
         if let Some(v) = w.max(c, w.fin) {
             if v >= 95.0 {
-                push(out, Severity::Critical, format!("Out of memory (commit {:.0}%)", v),
-                    "The commit charge hit the limit: programs crash when they cannot allocate memory. Close memory-hungry apps or enlarge the page file.".into(), &mut warnings);
+                push(out, Severity::Critical, tr!("Out of memory (commit {}%)", n0(v)),
+                    t("The commit charge hit the limit: programs crash when they cannot allocate memory. Close memory-hungry apps or enlarge the page file.").into(), &mut warnings);
             }
         }
     }
     if let Some(c) = by_id_suffix(rec, "memory/Utilization/load") {
         if let Some(v) = w.max(c, w.fin) {
             if v >= 95.0 {
-                push(out, Severity::Warning, format!("RAM almost full ({:.0}%)", v), "Physical memory was nearly exhausted.".into(), &mut warnings);
+                push(out, Severity::Warning, tr!("RAM almost full ({}%)", n0(v)), t("Physical memory was nearly exhausted.").into(), &mut warnings);
             }
         }
     }
     for c in find_cols(rec, |c| c.id.ends_with("/Utilization/vram") && c.hw_kind == HardwareKind::Gpu) {
         if let Some(v) = w.max(c.idx, w.fin) {
             if v >= 97.0 {
-                push(out, Severity::Warning, format!("VRAM full ({:.0}%)", v), format!("{}: games can crash when video memory runs out; lower texture settings.", c.label), &mut warnings);
+                push(out, Severity::Warning, tr!("VRAM full ({}%)", n0(v)), tr!("{}: games can crash when video memory runs out; lower texture settings.", c.label), &mut warnings);
             }
         }
     }
@@ -495,9 +502,9 @@ fn sensor_findings(rec: &Recording, end_ms: i64, out: &mut Vec<Finding>) -> (Vec
     if let Some(c) = by_id_suffix(rec, "/Level/charge") {
         if let Some(v) = stats_of(&w.vals(c, w.fin)).0 {
             if v <= 5.0 {
-                push(out, Severity::Critical, format!("Battery was empty ({:.0}%)", v), "The laptop most likely shut down because the battery ran out.".into(), &mut warnings);
+                push(out, Severity::Critical, tr!("Battery was empty ({}%)", n0(v)), t("The laptop most likely shut down because the battery ran out.").into(), &mut warnings);
             } else if v <= 10.0 {
-                push(out, Severity::Warning, format!("Battery very low ({:.0}%)", v), "Charge was almost depleted.".into(), &mut warnings);
+                push(out, Severity::Warning, tr!("Battery very low ({}%)", n0(v)), t("Charge was almost depleted.").into(), &mut warnings);
             }
         }
     }
@@ -506,7 +513,7 @@ fn sensor_findings(rec: &Recording, end_ms: i64, out: &mut Vec<Finding>) -> (Vec
     let hot_cpu = hottest(&w, &cpu_temps, w.fin).map(|x| x.1).unwrap_or(0.0);
     for c in find_cols(rec, |c| c.kind == SensorKind::Fan && c.name.to_ascii_lowercase().contains("cpu")) {
         if hot_cpu >= 80.0 && w.max(c.idx, w.fin) == Some(0.0) {
-            push(out, Severity::Warning, "CPU fan was not spinning".into(), format!("{} read 0 RPM while the CPU was at {:.0} °C.", c.label, hot_cpu), &mut warnings);
+            push(out, Severity::Warning, t("CPU fan was not spinning").into(), tr!("{} read 0 RPM while the CPU was at {} °C.", c.label, n0(hot_cpu)), &mut warnings);
         }
     }
 
@@ -518,12 +525,16 @@ fn sensor_findings(rec: &Recording, end_ms: i64, out: &mut Vec<Finding>) -> (Vec
         push(
             out,
             Severity::Info,
-            if busy { "The system was under heavy load".into() } else { "The system was mostly idle".into() },
-            format!(
+            if busy { t("The system was under heavy load").into() } else { t("The system was mostly idle").into() },
+            tr!(
                 "Average load in the last 30 s: CPU {}, GPU {}. {}",
                 cpu_load.map(|v| format!("{:.0}%", v)).unwrap_or("–".into()),
                 gpu_load.map(|v| format!("{:.0}%", v)).unwrap_or("–".into()),
-                if busy { "Crashes under load point at heat, power delivery or an unstable overclock/undervolt." } else { "Crashes at idle point more at drivers, sleep/power transitions or software." }
+                if busy {
+                    t("Crashes under load point at heat, power delivery or an unstable overclock/undervolt.")
+                } else {
+                    t("Crashes at idle point more at drivers, sleep/power transitions or software.")
+                }
             ),
             &mut warnings,
         );
@@ -532,8 +543,8 @@ fn sensor_findings(rec: &Recording, end_ms: i64, out: &mut Vec<Finding>) -> (Vec
     if warnings == 0 {
         out.push(Finding {
             severity: Severity::Info,
-            title: "Sensor data looked normal".into(),
-            detail: "Temperatures, memory and limits stayed in a healthy range until the end, so overheating or running out of memory is unlikely. Look at drivers and software first.".into(),
+            title: t("Sensor data looked normal").into(),
+            detail: t("Temperatures, memory and limits stayed in a healthy range until the end, so overheating or running out of memory is unlikely. Look at drivers and software first.").into(),
         });
     }
 
@@ -644,78 +655,79 @@ pub fn build(inp: Inputs) -> Incident {
 
     let (kind, title) = if let Some(code) = bugcheck {
         let (name, hint) = bugcheck_info(code);
-        findings.push(Finding { severity: Severity::Critical, title: format!("Blue screen: {} (0x{:X})", name, code), detail: hint.into() });
-        (IncidentKind::SystemCrash, format!("Blue screen 0x{:X} {}", code, name))
+        let hex = format!("{:X}", code);
+        findings.push(Finding { severity: Severity::Critical, title: tr!("Blue screen: {} (0x{})", name, hex), detail: t(hint).into() });
+        (IncidentKind::SystemCrash, tr!("Blue screen 0x{} {}", hex, name))
     } else if let Some(detail) = whea_fatal.clone() {
         findings.push(Finding {
             severity: Severity::Critical,
-            title: "Fatal hardware error (WHEA)".into(),
-            detail: format!("The CPU or a PCIe device reported an uncorrectable error{}. Typical causes: unstable overclock/undervolt, overheating, insufficient voltage, failing hardware.", if detail.is_empty() { String::new() } else { format!(" ({})", detail) }),
+            title: t("Fatal hardware error (WHEA)").into(),
+            detail: tr!("The CPU or a PCIe device reported an uncorrectable error{}. Typical causes: unstable overclock/undervolt, overheating, insufficient voltage, failing hardware.", if detail.is_empty() { String::new() } else { format!(" ({})", detail) }),
         });
-        (IncidentKind::HardwareError, "Fatal hardware error (WHEA)".into())
+        (IncidentKind::HardwareError, t("Fatal hardware error (WHEA)").into())
     } else if unexpected && inp.after_restart {
         let (pb, sleep) = kp.unwrap_or((false, false));
         let detail = if pb {
-            "The power button was held down to force the PC off, so the system had most likely frozen. Freezes come from overheating, unstable overclock/undervolt, failing RAM/SSD or a driver hang."
+            t("The power button was held down to force the PC off, so the system had most likely frozen. Freezes come from overheating, unstable overclock/undervolt, failing RAM/SSD or a driver hang.")
         } else if sleep {
-            "The PC died while entering or leaving sleep. Usually a driver or firmware (BIOS) problem; update chipset/GPU drivers and the BIOS."
+            t("The PC died while entering or leaving sleep. Usually a driver or firmware (BIOS) problem; update chipset/GPU drivers and the BIOS.")
         } else {
-            "Windows restarted without a blue screen and without shutting down: the power was cut or the PC hard-reset. Causes: power loss, PSU / charger / battery problems, overheating protection, or a hard freeze followed by a reset."
+            t("Windows restarted without a blue screen and without shutting down: the power was cut or the PC hard-reset. Causes: power loss, PSU / charger / battery problems, overheating protection, or a hard freeze followed by a reset.")
         };
-        findings.push(Finding { severity: Severity::Critical, title: "The PC turned off unexpectedly".into(), detail: detail.into() });
-        (IncidentKind::UnexpectedShutdown, if pb { "Forced power-off after a freeze".into() } else { "Unexpected shutdown (no blue screen)".into() })
+        findings.push(Finding { severity: Severity::Critical, title: t("The PC turned off unexpectedly").into(), detail: detail.into() });
+        (IncidentKind::UnexpectedShutdown, if pb { t("Forced power-off after a freeze").into() } else { t("Unexpected shutdown (no blue screen)").into() })
     } else if let Some((a, m, x)) = app.clone() {
-        findings.push(Finding { severity: Severity::Warning, title: format!("{} crashed", a), detail: format!("Exception {}: {}", x, exception_info(&x)) });
+        findings.push(Finding { severity: Severity::Warning, title: tr!("{} crashed", a), detail: tr!("Exception {}: {}", x, t(exception_info(&x))) });
         if let Some(h) = module_hint(&m) {
-            findings.push(Finding { severity: Severity::Warning, title: format!("Faulting module: {}", m), detail: h.into() });
+            findings.push(Finding { severity: Severity::Warning, title: tr!("Faulting module: {}", m), detail: t(h).into() });
         } else {
-            findings.push(Finding { severity: Severity::Info, title: format!("Faulting module: {}", m), detail: "The module where the crash happened. If it belongs to the program itself, it is most likely a software bug (update / verify game files).".into() });
+            findings.push(Finding { severity: Severity::Info, title: tr!("Faulting module: {}", m), detail: t("The module where the crash happened. If it belongs to the program itself, it is most likely a software bug (update / verify game files).").into() });
         }
-        (IncidentKind::AppCrash, format!("{} crashed", a))
+        (IncidentKind::AppCrash, tr!("{} crashed", a))
     } else if gpu_reset {
         findings.push(Finding {
             severity: Severity::Warning,
-            title: "The graphics driver stopped responding".into(),
-            detail: "Windows reset the GPU driver (TDR). Typical causes: unstable GPU overclock/undervolt, overheating, insufficient power, or a driver bug. Try stock clocks and a clean driver install.".into(),
+            title: t("The graphics driver stopped responding").into(),
+            detail: t("Windows reset the GPU driver (TDR). Typical causes: unstable GPU overclock/undervolt, overheating, insufficient power, or a driver bug. Try stock clocks and a clean driver install.").into(),
         });
-        (IncidentKind::GpuReset, "GPU driver reset (TDR)".into())
+        (IncidentKind::GpuReset, t("GPU driver reset (TDR)").into())
     } else if low_mem {
-        findings.push(Finding { severity: Severity::Critical, title: "Windows ran out of memory".into(), detail: "The system was low on virtual memory; programs may have been closed. Check which app was using the most RAM.".into() });
-        (IncidentKind::LowMemory, "Low virtual memory".into())
+        findings.push(Finding { severity: Severity::Critical, title: t("Windows ran out of memory").into(), detail: t("The system was low on virtual memory; programs may have been closed. Check which app was using the most RAM.").into() });
+        (IncidentKind::LowMemory, t("Low virtual memory").into())
     } else if let Some(msg) = inp.dmonitor_crash.as_ref() {
-        findings.push(Finding { severity: Severity::Warning, title: "DMonitor itself crashed".into(), detail: msg.clone() });
-        (IncidentKind::DMonitorCrash, "DMonitor crashed".into())
+        findings.push(Finding { severity: Severity::Warning, title: t("DMonitor itself crashed").into(), detail: msg.clone() });
+        (IncidentKind::DMonitorCrash, t("DMonitor crashed").into())
     } else {
         findings.push(Finding {
             severity: Severity::Warning,
-            title: "The session ended unexpectedly".into(),
-            detail: "Windows restarted without a matching crash entry in the event log (yet). It may have been a power cut or a hard reset.".into(),
+            title: t("The session ended unexpectedly").into(),
+            detail: t("Windows restarted without a matching crash entry in the event log (yet). It may have been a power cut or a hard reset.").into(),
         });
-        (IncidentKind::UnexpectedShutdown, "Unexpected end of session".into())
+        (IncidentKind::UnexpectedShutdown, t("Unexpected end of session").into())
     };
 
     // Secondary signals.
     if let Some(d) = whea_fatal.filter(|_| kind != IncidentKind::HardwareError) {
-        findings.push(Finding { severity: Severity::Critical, title: "Fatal hardware error (WHEA) logged too".into(), detail: d });
+        findings.push(Finding { severity: Severity::Critical, title: t("Fatal hardware error (WHEA) logged too").into(), detail: d });
     }
     if gpu_reset && kind != IncidentKind::GpuReset {
-        findings.push(Finding { severity: Severity::Warning, title: "The GPU driver was reset around the same time".into(), detail: "A TDR / GPU timeout was logged near the crash: the graphics card or its driver is a strong suspect.".into() });
+        findings.push(Finding { severity: Severity::Warning, title: t("The GPU driver was reset around the same time").into(), detail: t("A TDR / GPU timeout was logged near the crash: the graphics card or its driver is a strong suspect.").into() });
     }
     let corrected = classified.iter().filter(|(_, c)| matches!(c, Ev::Whea { fatal: false, .. })).count();
     if corrected > 0 {
-        findings.push(Finding { severity: Severity::Info, title: format!("{} corrected hardware error(s)", corrected), detail: "WHEA corrected errors (often PCIe link or CPU cache) were logged. Harmless in small numbers, but many of them hint at instability.".into() });
+        findings.push(Finding { severity: Severity::Info, title: tr!("{} corrected hardware error(s)", corrected), detail: t("WHEA corrected errors (often PCIe link or CPU cache) were logged. Harmless in small numbers, but many of them hint at instability.").into() });
     }
     if classified.iter().any(|(_, c)| matches!(c, Ev::CpuLimited)) {
-        findings.push(Finding { severity: Severity::Warning, title: "Firmware throttled the CPU".into(), detail: "Windows logged that the firmware limited the processor speed (overheating or power limit).".into() });
+        findings.push(Finding { severity: Severity::Warning, title: t("Firmware throttled the CPU").into(), detail: t("Windows logged that the firmware limited the processor speed (overheating or power limit).").into() });
     }
     if classified.iter().any(|(_, c)| matches!(c, Ev::DiskError { .. })) {
-        findings.push(Finding { severity: Severity::Warning, title: "Storage errors were logged".into(), detail: "Disk/NVMe errors appeared near the crash: check the SSD health and connections.".into() });
+        findings.push(Finding { severity: Severity::Warning, title: t("Storage errors were logged").into(), detail: t("Disk/NVMe errors appeared near the crash: check the SSD health and connections.").into() });
     }
     if low_mem && kind != IncidentKind::LowMemory {
-        findings.push(Finding { severity: Severity::Critical, title: "Windows was low on memory".into(), detail: "Resource-Exhaustion-Detector logged low virtual memory.".into() });
+        findings.push(Finding { severity: Severity::Critical, title: t("Windows was low on memory").into(), detail: t("Resource-Exhaustion-Detector logged low virtual memory.").into() });
     }
     if let Some(msg) = inp.dmonitor_crash.as_ref().filter(|_| kind != IncidentKind::DMonitorCrash) {
-        findings.push(Finding { severity: Severity::Info, title: "DMonitor also crashed".into(), detail: msg.clone() });
+        findings.push(Finding { severity: Severity::Info, title: t("DMonitor also crashed").into(), detail: msg.clone() });
     }
 
     // Sensor data.
@@ -726,7 +738,7 @@ pub fn build(inp: Inputs) -> Incident {
             let end = rec.end_ms().unwrap_or(inp.time_ms).min(inp.time_ms.max(rec.end_ms().unwrap_or(0)));
             let gap = inp.time_ms - rec.end_ms().unwrap_or(inp.time_ms);
             if !inp.after_restart && gap > 60_000 {
-                findings.push(Finding { severity: Severity::Info, title: "Sensor data is older than the event".into(), detail: format!("The last sample is {} s older than the crash.", gap / 1000) });
+                findings.push(Finding { severity: Severity::Info, title: t("Sensor data is older than the event").into(), detail: tr!("The last sample is {} s older than the crash.", gap / 1000) });
             }
             let (s, se) = sensor_findings(rec, end, &mut findings);
             stats = s;
@@ -736,8 +748,8 @@ pub fn build(inp: Inputs) -> Incident {
         }
         None => findings.push(Finding {
             severity: Severity::Info,
-            title: "No sensor recording available".into(),
-            detail: "DMonitor was not recording right before this event, so temperatures and loads are unknown.".into(),
+            title: t("No sensor recording available").into(),
+            detail: t("DMonitor was not recording right before this event, so temperatures and loads are unknown.").into(),
         }),
     }
 

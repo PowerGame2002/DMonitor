@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="hu">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DMonitor: hardverszenzor-monitor Windowsra</title>
-<meta name="description" content="Modern hardverszenzor-monitor Windowsra, Rustban: fa nézet, mentett sablonok, grafikonok, egy kattintásos képmentés, crash-figyelő és magonkénti CPU hőfokok.">
+<title>DMonitor: hardware sensor monitor for Windows</title>
+<meta name="description" content="Modern hardware sensor monitor for Windows, written in Rust: tree view, saved templates, graphs, one-click snapshots, crash watch and per-core CPU temperatures.">
 <meta name="theme-color" content="#0A0D13">
 <meta property="og:title" content="DMonitor">
 <meta property="og:description" content="Modern hardware sensor monitor for Windows, written in Rust.">
@@ -29,7 +29,7 @@
   }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  img { max-width: 100%; display: block; }
+  img { max-width: 100%; height: auto; display: block; }
   .wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
   kbd {
     font: 600 12px/1 "Cascadia Mono", Consolas, monospace; color: var(--text);
@@ -220,10 +220,10 @@
   <div class="wrap">
     <a class="brand" href="#"><img src="logo.svg" alt="">DMonitor</a>
     <div class="links">
-      <a href="#features" data-en="Features">Funkciók</a>
-      <a href="#crash" data-en="Crash Watch">Crash Watch</a>
-      <a href="#sensors" data-en="Sensors">Szenzorok</a>
-      <a href="#download" data-en="Download">Letöltés</a>
+      <a href="#features" data-hu="Funkciók">Features</a>
+      <a href="#crash" data-hu="Crash Watch">Crash Watch</a>
+      <a href="#sensors" data-hu="Szenzorok">Sensors</a>
+      <a href="#download" data-hu="Letöltés">Download</a>
       <a href="https://github.com/tothdavid201/DMonitor">GitHub</a>
     </div>
     <div class="lang" role="group" aria-label="Language">
@@ -236,24 +236,22 @@
 <header class="hero">
   <div class="wrap">
     <div class="hero-text">
-      <span class="eyebrow"><i></i><span data-en="Windows 10 / 11 · written in Rust">Windows 10 / 11 · Rustban írva</span></span>
-      <h1><span data-en="Every sensor.">Minden szenzor.</span><br><span class="g" data-en="At a glance.">Egy pillantás alatt.</span></h1>
-      <p class="lead" data-en="DMonitor is a modern hardware monitor for Windows: the familiar tree view, with saved templates, graphs, one-click snapshots and a crash watcher that tells you why your PC went down.">
-        A DMonitor modern hardvermonitor Windowsra: a jól ismert fa nézet, mentett sablonokkal, grafikonokkal, egy kattintásos képmentéssel és egy crash-figyelővel, ami megmondja, miért állt le a géped.
-      </p>
+      <span class="eyebrow"><i></i><span data-hu="Windows 10 / 11 · Rustban írva">Windows 10 / 11 · written in Rust</span></span>
+      <h1><span data-hu="Minden szenzor.">Every sensor.</span><br><span class="g" data-hu="Egy pillantás alatt.">At a glance.</span></h1>
+      <p class="lead" data-hu="A DMonitor modern hardvermonitor Windowsra: a jól ismert fa nézet, mentett sablonokkal, grafikonokkal, egy kattintásos képmentéssel és egy crash-figyelővel, ami megmondja, miért állt le a géped.">DMonitor is a modern hardware monitor for Windows: the familiar tree view, with saved templates, graphs, one-click snapshots and a crash watcher that tells you why your PC went down.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-          <span><span data-en="Download for Windows">Letöltés Windowsra</span><small class="ver">DMonitor.exe</small></span>
+          <span><span data-hu="Letöltés Windowsra">Download for Windows</span><small class="ver">DMonitor.exe</small></span>
         </a>
         <a class="btn" href="https://github.com/tothdavid201/DMonitor">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
-          <span data-en="Source on GitHub">Forráskód a GitHubon</span>
+          <span data-hu="Forráskód a GitHubon">Source on GitHub</span>
         </a>
       </div>
       <div class="meta">
-        <span data-en="No installer, a single exe">Telepítés nélkül, egyetlen exe</span>
-        <span data-en="Updates itself">Magától frissül</span>
+        <span data-hu="Telepítés nélkül, egyetlen exe">No installer, a single exe</span>
+        <span data-hu="Magától frissül">Updates itself</span>
         <span>~10 MB</span>
       </div>
     </div>
@@ -271,56 +269,56 @@
 <section id="features">
   <div class="wrap">
     <div class="center">
-      <div class="kicker" data-en="Features">Funkciók</div>
-      <h2 data-en="Everything HWMonitor shows, and what you missed from it">Amit a HWMonitor tud, és ami hiányzott belőle</h2>
-      <p class="sub" data-en="The same sensors in the same tree, but you stop clicking: views are saved, types open across every device at once and a picture is one key away.">Ugyanazok a szenzorok ugyanabban a fában, de nem kell kattintgatni: a nézetek elmenthetők, egy típus minden eszközben egyszerre nyílik, a kép pedig egy billentyű.</p>
+      <div class="kicker" data-hu="Funkciók">Features</div>
+      <h2 data-hu="Minden szenzor, kevesebb kattintással">Every sensor, fewer clicks</h2>
+      <p class="sub" data-hu="Ugyanazok a szenzorok ugyanabban a fában, de nem kell kattintgatni: a nézetek elmenthetők, egy típus minden eszközben egyszerre nyílik, a kép pedig egy billentyű.">The same sensors in the same tree, but you stop clicking: views are saved, types open across every device at once and a picture is one key away.</p>
     </div>
 
     <div class="grid">
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></div>
-        <h3 data-en="Saved templates">Mentett sablonok</h3>
-        <p data-en="Only need temperatures for a screenshot? One click (or Ctrl+1…9) brings back exactly that view: types, devices, columns and open groups.">Csak a hőfokok kellenek egy képhez? Egy kattintás (vagy <kbd>Ctrl</kbd>+<kbd>1…9</kbd>), és pontosan az a nézet jön vissza: típusok, eszközök, oszlopok, nyitott csoportok.</p>
+        <h3 data-hu="Mentett sablonok">Saved templates</h3>
+        <p data-hu="Csak a hőfokok kellenek egy képhez? Egy kattintás (vagy &lt;kbd&gt;Ctrl&lt;/kbd&gt;+&lt;kbd&gt;1…9&lt;/kbd&gt;), és pontosan az a nézet jön vissza: típusok, eszközök, oszlopok, nyitott csoportok.">Only need temperatures for a screenshot? One click (or <kbd>Ctrl</kbd>+<kbd>1…9</kbd>) brings back exactly that view: types, devices, columns and open groups.</p>
       </div>
       <div class="card" style="--c: var(--warn)">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg></div>
-        <h3 data-en="One type, everywhere">Egy típus mindenhol</h3>
-        <p data-en="Shift+click a type chip: every temperature opens in every component and the rest steps aside. Shift+click a group header does the same per type.">Shift+kattintás egy típus-chipen: az összes hőfok kinyílik minden alkatrészben, a többi félreáll. A csoportfejlécen ugyanez típusonként.</p>
+        <h3 data-hu="Egy típus mindenhol">One type, everywhere</h3>
+        <p data-hu="Shift+kattintás egy típus-chipen: az összes hőfok kinyílik minden alkatrészben, a többi félreáll. A csoportfejlécen ugyanez típusonként.">Shift+click a type chip: every temperature opens in every component and the rest steps aside. Shift+click a group header does the same per type.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div>
-        <h3 data-en="Snapshot">Snapshot</h3>
-        <p data-en="The visible sensors at full length on a clean PNG card, straight to the clipboard. Ctrl+S, at 1×, 2× or 3×.">A látható szenzorok teljes hosszban, letisztult PNG kártyán, egyből a vágólapon. <kbd>Ctrl</kbd>+<kbd>S</kbd>, 1×, 2× vagy 3× felbontásban.</p>
+        <h3 data-hu="Snapshot">Snapshot</h3>
+        <p data-hu="A látható szenzorok teljes hosszban, letisztult PNG kártyán, egyből a vágólapon. &lt;kbd&gt;Ctrl&lt;/kbd&gt;+&lt;kbd&gt;S&lt;/kbd&gt;, 1×, 2× vagy 3× felbontásban.">The visible sensors at full length on a clean PNG card, straight to the clipboard. <kbd>Ctrl</kbd>+<kbd>S</kbd>, at 1×, 2× or 3×.</p>
       </div>
       <div class="card" style="--c: var(--hot)">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></div>
-        <h3 data-en="Crash Watch">Crash Watch</h3>
-        <p data-en="A black box of the last 10 minutes. After a blue screen, freeze, driver reset or app crash you get a report with the likely cause and the final temperatures.">Fekete doboz az utolsó 10 percről. Kékhalál, lefagyás, driver reset vagy app összeomlás után jelentést kapsz a valószínű okkal és a végső hőfokokkal.</p>
+        <h3 data-hu="Crash Watch">Crash Watch</h3>
+        <p data-hu="Fekete doboz az utolsó 10 percről. Kékhalál, lefagyás, driver reset vagy app összeomlás után jelentést kapsz a valószínű okkal és a végső hőfokokkal.">A black box of the last 10 minutes. After a blue screen, freeze, driver reset or app crash you get a report with the likely cause and the final temperatures.</p>
       </div>
       <div class="card" style="--c: var(--accent2)">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></div>
-        <h3 data-en="Per-core CPU data">Magonkénti CPU adatok</h3>
-        <p data-en="With the signed PawnIO driver: per-core temperatures, Package, VID and PL1 / PL2 / PL4 limits, read-only.">Az aláírt PawnIO driverrel: magonkénti hőfok, Package, VID és PL1 / PL2 / PL4 limitek, kizárólag olvasással.</p>
+        <h3 data-hu="Magonkénti CPU adatok">Per-core CPU data</h3>
+        <p data-hu="Az aláírt PawnIO driverrel: magonkénti hőfok, Package, VID és PL1 / PL2 / PL4 limitek, kizárólag olvasással.">With the signed PawnIO driver: per-core temperatures, Package, VID and PL1 / PL2 / PL4 limits, read-only.</p>
       </div>
       <div class="card" style="--c: var(--ok)">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="11" rx="2"/><circle cx="8" cy="11.5" r="2.5"/><circle cx="15" cy="11.5" r="2.5"/><path d="M5 17v3"/></svg></div>
-        <h3 data-en="GPU in detail">GPU részletesen</h3>
-        <p data-en="Hot Spot, Memory Junction, GPU voltage, Frame Buffer, Bus Interface and performance limits from NVML + NVAPI, named the way HWMonitor names them.">Hot Spot, Memory Junction, GPU feszültség, Frame Buffer, Bus Interface és teljesítménylimitek NVML + NVAPI alapon, a HWMonitor elnevezéseivel.</p>
+        <h3 data-hu="GPU részletesen">GPU in detail</h3>
+        <p data-hu="Hot Spot, Memory Junction, GPU feszültség, Frame Buffer, Bus Interface és teljesítménylimitek NVML + NVAPI alapon, egyértelmű elnevezésekkel.">Hot Spot, Memory Junction, GPU voltage, Frame Buffer, Bus Interface and performance limits from NVML + NVAPI, with clear, familiar names.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h18M3 19h18M9 3v18"/></svg></div>
-        <h3 data-en="A table that bends">Hajlítható tábla</h3>
-        <p data-en="Drag columns to reorder or resize them, double-click an edge to auto-fit. Devices, sensor groups and favourites move with drag & drop.">Oszlopok átrendezése és átméretezése húzással, dupla katt a szélen: automatikus illesztés. Eszközök, csoportok és kedvencek drag & droppal mozognak.</p>
+        <h3 data-hu="Hajlítható tábla">A table that bends</h3>
+        <p data-hu="Oszlopok átrendezése és átméretezése húzással, dupla katt a szélen: automatikus illesztés. Eszközök, csoportok és kedvencek drag &amp; droppal mozognak.">Drag columns to reorder or resize them, double-click an edge to auto-fit. Devices, sensor groups and favourites move with drag & drop.</p>
       </div>
       <div class="card" style="--c: var(--warn)">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg></div>
-        <h3 data-en="Graphs & logging">Grafikonok és napló</h3>
-        <p data-en="A 15-minute graph for every sensor, Min / Max / Avg, and CSV logging of everything with F5, ready for Excel.">15 perces grafikon minden szenzorhoz, Min / Max / Átlag, és minden szenzor CSV-be naplózása <kbd>F5</kbd>-tel, Excel-barát formában.</p>
+        <h3 data-hu="Grafikonok és napló">Graphs & logging</h3>
+        <p data-hu="15 perces grafikon minden szenzorhoz, Min / Max / Átlag, és minden szenzor CSV-be naplózása &lt;kbd&gt;F5&lt;/kbd&gt;-tel, Excel-barát formában.">A 15-minute graph for every sensor, Min / Max / Avg, and CSV logging of everything with <kbd>F5</kbd>, ready for Excel.</p>
       </div>
       <div class="card" style="--c: var(--ok)">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg></div>
-        <h3 data-en="Updates itself">Magától frissül</h3>
-        <p data-en="When a new version is out, DMonitor tells you and swaps itself in one click, SHA-256 verified. Portable mode keeps everything next to the exe.">Ha új verzió jön, a DMonitor szól, és egy kattintással lecseréli magát, SHA-256 ellenőrzéssel. Hordozható módban minden az exe mellett marad.</p>
+        <h3 data-hu="Magától frissül">Updates itself</h3>
+        <p data-hu="Ha új verzió jön, a DMonitor szól, és egy kattintással lecseréli magát, SHA-256 ellenőrzéssel. Hordozható módban minden az exe mellett marad.">When a new version is out, DMonitor tells you and swaps itself in one click, SHA-256 verified. Portable mode keeps everything next to the exe.</p>
       </div>
     </div>
   </div>
@@ -329,13 +327,13 @@
 <section>
   <div class="wrap split">
     <div class="text">
-      <div class="kicker" data-en="Snapshot">Snapshot</div>
-      <h2 data-en="Pictures worth posting">Képek, amiket érdemes megosztani</h2>
-      <p class="sub" data-en="Forum post, warranty claim or before/after a repaste: pick a template, press Ctrl+S and paste. The whole list is rendered, not just what fits on screen.">Fórumposzt, garanciális ügy vagy paszta­csere előtt-után: válassz sablont, nyomj <kbd>Ctrl</kbd>+<kbd>S</kbd>-t, és illeszd be. A teljes lista rákerül, nem csak ami a képernyőn látszik.</p>
+      <div class="kicker" data-hu="Snapshot">Snapshot</div>
+      <h2 data-hu="Képek, amiket érdemes megosztani">Pictures worth posting</h2>
+      <p class="sub" data-hu="Fórumposzt, garanciális ügy vagy paszta­csere előtt-után: válassz sablont, nyomj &lt;kbd&gt;Ctrl&lt;/kbd&gt;+&lt;kbd&gt;S&lt;/kbd&gt;-t, és illeszd be. A teljes lista rákerül, nem csak ami a képernyőn látszik.">Forum post, warranty claim or before/after a repaste: pick a template, press <kbd>Ctrl</kbd>+<kbd>S</kbd> and paste. The whole list is rendered, not just what fits on screen.</p>
       <ul class="check">
-        <li><span data-en="&lt;b&gt;Logo, time and template name&lt;/b&gt; on every card"><b>Logó, idő és sablonnév</b> minden kártyán</span></li>
-        <li><span data-en="&lt;b&gt;Mini graphs&lt;/b&gt; of the recent history"><b>Mini grafikonok</b> az utóbbi percekről</span></li>
-        <li><span data-en="&lt;b&gt;Same columns&lt;/b&gt; as your table, in the same order"><b>Ugyanazok az oszlopok</b>, mint a táblában, ugyanabban a sorrendben</span></li>
+        <li><span data-hu="&lt;b&gt;Logó, idő és sablonnév&lt;/b&gt; minden kártyán"><b>Logo, time and template name</b> on every card</span></li>
+        <li><span data-hu="&lt;b&gt;Mini grafikonok&lt;/b&gt; az utóbbi percekről"><b>Mini graphs</b> of the recent history</span></li>
+        <li><span data-hu="&lt;b&gt;Ugyanazok az oszlopok&lt;/b&gt;, mint a táblában, ugyanabban a sorrendben"><b>Same columns</b> as your table, in the same order</span></li>
       </ul>
     </div>
     <img src="snapshot-temperatures.png" width="1680" height="1110" loading="lazy" alt="DMonitor snapshot card with temperatures of the mainboard, GPU and SSDs">
@@ -346,24 +344,24 @@
   <div class="wrap split rev">
     <div class="text">
       <div class="kicker" style="color: var(--hot)">Crash Watch</div>
-      <h2 data-en="Know why it crashed">Tudd meg, miért omlott össze</h2>
-      <p class="sub" data-en="DMonitor keeps the last 10 minutes of every sensor on disk and watches Windows for trouble. When something happens, the report is waiting for you, even after a hard reset.">A DMonitor minden szenzor utolsó 10 percét a lemezen tartja, és figyeli a Windows eseményeit. Ha baj van, a jelentés vár rád, akár egy kemény újraindítás után is.</p>
+      <h2 data-hu="Tudd meg, miért omlott össze">Know why it crashed</h2>
+      <p class="sub" data-hu="A DMonitor minden szenzor utolsó 10 percét a lemezen tartja, és figyeli a Windows eseményeit. Ha baj van, a jelentés vár rád, akár egy kemény újraindítás után is.">DMonitor keeps the last 10 minutes of every sensor on disk and watches Windows for trouble. When something happens, the report is waiting for you, even after a hard reset.</p>
       <ul class="check">
-        <li><span data-en="&lt;b&gt;Blue screens&lt;/b&gt; with the stop code explained (e.g. 0x116 → GPU driver)"><b>Kékhalál</b> a stop kód magyarázatával (pl. 0x116 → GPU driver)</span></li>
-        <li><span data-en="&lt;b&gt;Unexpected shutdowns and freezes&lt;/b&gt;; normal shutdowns are ignored"><b>Váratlan leállás és lefagyás</b>; a normál leállást nem jelzi hibának</span></li>
-        <li><span data-en="&lt;b&gt;App crashes&lt;/b&gt; live, with the faulting module and exception code"><b>Program összeomlás</b> élőben, a hibás modullal és kivételkóddal</span></li>
-        <li><span data-en="&lt;b&gt;GPU driver resets&lt;/b&gt; and &lt;b&gt;WHEA hardware errors&lt;/b&gt;"><b>GPU driver reset</b> és <b>WHEA hardverhibák</b></span></li>
+        <li><span data-hu="&lt;b&gt;Kékhalál&lt;/b&gt; a stop kód magyarázatával (pl. 0x116 → GPU driver)"><b>Blue screens</b> with the stop code explained (e.g. 0x116 → GPU driver)</span></li>
+        <li><span data-hu="&lt;b&gt;Váratlan leállás és lefagyás&lt;/b&gt;; a normál leállást nem jelzi hibának"><b>Unexpected shutdowns and freezes</b>; normal shutdowns are ignored</span></li>
+        <li><span data-hu="&lt;b&gt;Program összeomlás&lt;/b&gt; élőben, a hibás modullal és kivételkóddal"><b>App crashes</b> live, with the faulting module and exception code</span></li>
+        <li><span data-hu="&lt;b&gt;GPU driver reset&lt;/b&gt; és &lt;b&gt;WHEA hardverhibák&lt;/b&gt;"><b>GPU driver resets</b> and <b>WHEA hardware errors</b></span></li>
       </ul>
     </div>
     <div class="report" aria-label="Example crash report">
-      <div class="top"><span class="tag">BSOD</span><b>0x116 VIDEO_TDR_FAILURE</b><span data-en="example report">példa jelentés</span></div>
-      <div class="finding" style="--c: var(--hot)"><div><b data-en="GPU driver stopped responding">A GPU driver nem válaszolt</b><span data-en="The stop code points to the display driver (nvlddmkm).">A stop kód a kijelző driverre mutat (nvlddmkm).</span></div></div>
-      <div class="finding" style="--c: var(--warn)"><div><b data-en="GPU Hot Spot reached 97 °C">A GPU Hot Spot 97 °C-ig ment</b><span data-en="In the last 30 seconds, under 99 % load.">Az utolsó 30 másodpercben, 99%-os terhelés mellett.</span></div></div>
-      <div class="finding" style="--c: var(--accent)"><div><b data-en="Power limit was active">Teljesítménylimit volt aktív</b><span data-en="The GPU was throttling on power right before the crash.">A GPU közvetlenül előtte teljesítménylimiten fojtott.</span></div></div>
+      <div class="top"><span class="tag">BSOD</span><b>0x116 VIDEO_TDR_FAILURE</b><span data-hu="példa jelentés">example report</span></div>
+      <div class="finding" style="--c: var(--hot)"><div><b data-hu="A GPU driver nem válaszolt">GPU driver stopped responding</b><span data-hu="A stop kód a kijelző driverre mutat (nvlddmkm).">The stop code points to the display driver (nvlddmkm).</span></div></div>
+      <div class="finding" style="--c: var(--warn)"><div><b data-hu="A GPU Hot Spot 97 °C-ig ment">GPU Hot Spot reached 97 °C</b><span data-hu="Az utolsó 30 másodpercben, 99%-os terhelés mellett.">In the last 30 seconds, under 99 % load.</span></div></div>
+      <div class="finding" style="--c: var(--accent)"><div><b data-hu="Teljesítménylimit volt aktív">Power limit was active</b><span data-hu="A GPU közvetlenül előtte teljesítménylimiten fojtott.">The GPU was throttling on power right before the crash.</span></div></div>
       <div class="readings">
-        <div><small data-en="CPU Package · last">CPU Package · utolsó</small><strong class="w">88 °C</strong></div>
-        <div><small data-en="GPU Hot Spot · max 30 s">GPU Hot Spot · max 30 mp</small><strong class="h">97 °C</strong></div>
-        <div><small data-en="GPU Power · last">GPU teljesítmény · utolsó</small><strong>125 W</strong></div>
+        <div><small data-hu="CPU Package · utolsó">CPU Package · last</small><strong class="w">88 °C</strong></div>
+        <div><small data-hu="GPU Hot Spot · max 30 mp">GPU Hot Spot · max 30 s</small><strong class="h">97 °C</strong></div>
+        <div><small data-hu="GPU teljesítmény · utolsó">GPU Power · last</small><strong>125 W</strong></div>
       </div>
     </div>
   </div>
@@ -372,19 +370,19 @@
 <section id="sensors">
   <div class="wrap">
     <div class="center">
-      <div class="kicker" data-en="Sensors">Szenzorok</div>
-      <h2 data-en="Read straight from the hardware">Közvetlenül a hardverből</h2>
-      <p class="sub" data-en="Windows' own interfaces wherever possible, the open PawnIO driver only where Windows has no answer.">Ahol lehet, a Windows saját felületein át; a nyílt PawnIO drivert csak ott használja, ahol a Windowsnak nincs válasza.</p>
+      <div class="kicker" data-hu="Szenzorok">Sensors</div>
+      <h2 data-hu="Közvetlenül a hardverből">Read straight from the hardware</h2>
+      <p class="sub" data-hu="Ahol lehet, a Windows saját felületein át; a nyílt PawnIO drivert csak ott használja, ahol a Windowsnak nincs válasza.">Windows' own interfaces wherever possible, the open PawnIO driver only where Windows has no answer.</p>
     </div>
     <div class="sources">
-      <div class="src"><b>CPU</b><span data-en="Effective clock per core, load per thread, package / core / iGPU / DRAM power, per-core temperatures and VID.">Effektív órajel magonként, terhelés szálanként, Package / mag / iGPU / DRAM fogyasztás, magonkénti hőfok és VID.</span></div>
-      <div class="src"><b>GPU</b><span data-en="Any vendor: engine load and memory. NVIDIA: temperatures, voltage, power, clocks, limits, PCIe, P-state.">Bármely gyártó: terhelés és memória. NVIDIA: hőfokok, feszültség, fogyasztás, órajelek, limitek, PCIe, P-state.</span></div>
-      <div class="src"><b data-en="Mainboard">Alaplap</b><span data-en="ACPI thermal zones; on ASUS laptops CPU / PCH / GPU temperature and fan speeds through ATK ACPI.">ACPI hőzónák; ASUS laptopokon CPU / PCH / GPU hőfok és ventilátor-fordulat az ATK ACPI-n át.</span></div>
-      <div class="src"><b>NVMe SSD</b><span data-en="SMART: temperatures, health, spare, power-on hours, cycles, unsafe shutdowns, media errors, TB read / written.">SMART: hőfokok, állapot, tartalék, bekapcsolt órák, ciklusok, nem biztonságos leállások, média hibák, olvasott / írt TB.</span></div>
-      <div class="src"><b data-en="Disks">Lemezek</b><span data-en="Space used, activity, read / write speed, IOPS and latency for every drive.">Foglaltság, aktivitás, olvasási / írási sebesség, IOPS és késleltetés minden meghajtóra.</span></div>
-      <div class="src"><b data-en="Battery">Akkumulátor</b><span data-en="Voltage, charge / discharge rate, design vs. full capacity, wear level and cycle count.">Feszültség, töltés / merítés W, tervezett és teljes kapacitás, kopás és ciklusszám.</span></div>
-      <div class="src"><b data-en="Memory">Memória</b><span data-en="Physical and virtual (commit) memory usage.">Fizikai és virtuális (commit) memóriahasználat.</span></div>
-      <div class="src"><b data-en="Network">Hálózat</b><span data-en="Download / upload speed and session traffic per adapter.">Le / fel sebesség és munkamenet-forgalom adapterenként.</span></div>
+      <div class="src"><b>CPU</b><span data-hu="Effektív órajel magonként, terhelés szálanként, Package / mag / iGPU / DRAM fogyasztás, magonkénti hőfok és VID.">Effective clock per core, load per thread, package / core / iGPU / DRAM power, per-core temperatures and VID.</span></div>
+      <div class="src"><b>GPU</b><span data-hu="Bármely gyártó: terhelés és memória. NVIDIA: hőfokok, feszültség, fogyasztás, órajelek, limitek, PCIe, P-state.">Any vendor: engine load and memory. NVIDIA: temperatures, voltage, power, clocks, limits, PCIe, P-state.</span></div>
+      <div class="src"><b data-hu="Alaplap">Mainboard</b><span data-hu="ACPI hőzónák; ASUS laptopokon CPU / PCH / GPU hőfok és ventilátor-fordulat az ATK ACPI-n át.">ACPI thermal zones; on ASUS laptops CPU / PCH / GPU temperature and fan speeds through ATK ACPI.</span></div>
+      <div class="src"><b>NVMe SSD</b><span data-hu="SMART: hőfokok, állapot, tartalék, bekapcsolt órák, ciklusok, nem biztonságos leállások, média hibák, olvasott / írt TB.">SMART: temperatures, health, spare, power-on hours, cycles, unsafe shutdowns, media errors, TB read / written.</span></div>
+      <div class="src"><b data-hu="Lemezek">Disks</b><span data-hu="Foglaltság, aktivitás, olvasási / írási sebesség, IOPS és késleltetés minden meghajtóra.">Space used, activity, read / write speed, IOPS and latency for every drive.</span></div>
+      <div class="src"><b data-hu="Akkumulátor">Battery</b><span data-hu="Feszültség, töltés / merítés W, tervezett és teljes kapacitás, kopás és ciklusszám.">Voltage, charge / discharge rate, design vs. full capacity, wear level and cycle count.</span></div>
+      <div class="src"><b data-hu="Memória">Memory</b><span data-hu="Fizikai és virtuális (commit) memóriahasználat.">Physical and virtual (commit) memory usage.</span></div>
+      <div class="src"><b data-hu="Hálózat">Network</b><span data-hu="Le / fel sebesség és munkamenet-forgalom adapterenként.">Download / upload speed and session traffic per adapter.</span></div>
     </div>
   </div>
 </section>
@@ -392,34 +390,34 @@
 <section id="download">
   <div class="wrap">
     <div class="center">
-      <div class="kicker" data-en="Get started">Kezdés</div>
-      <h2 data-en="Running in a minute">Egy perc, és fut</h2>
+      <div class="kicker" data-hu="Kezdés">Get started</div>
+      <h2 data-hu="Egy perc, és fut">Running in a minute</h2>
     </div>
     <div class="steps">
       <div class="step">
-        <h3 data-en="Download">Töltsd le</h3>
-        <p data-en="Grab DMonitor.exe from the latest release. No installer, put it wherever you like.">Töltsd le a DMonitor.exe-t a legújabb kiadásból. Nincs telepítő, bárhová teheted.</p>
+        <h3 data-hu="Töltsd le">Download</h3>
+        <p data-hu="Töltsd le a DMonitor.exe-t a legújabb kiadásból. Nincs telepítő, bárhová teheted.">Grab DMonitor.exe from the latest release. No installer, put it wherever you like.</p>
       </div>
       <div class="step">
-        <h3 data-en="Start it">Indítsd el</h3>
-        <p data-en="It starts as administrator (UAC), like HWMonitor. The exe is not code-signed yet, so SmartScreen may ask: More info → Run anyway.">Rendszergazdaként indul (UAC), mint a HWMonitor. Az exe még nincs aláírva, így a SmartScreen rákérdezhet: További információ → Futtatás mindenképp.</p>
+        <h3 data-hu="Indítsd el">Start it</h3>
+        <p data-hu="Rendszergazdaként indul (UAC), mert a magonkénti CPU adatokhoz ez kell. Az exe még nincs aláírva, így a SmartScreen rákérdezhet: További információ → Futtatás mindenképp.">It starts as administrator (UAC), which the per-core CPU data needs. The exe is not code-signed yet, so SmartScreen may ask: More info → Run anyway.</p>
       </div>
       <div class="step">
-        <h3 data-en="Optional: PawnIO">Opcionális: PawnIO</h3>
-        <p data-en="For per-core CPU temperatures install the PawnIO driver with one button in Settings → Hardware access.">A magonkénti CPU hőfokokhoz telepítsd a PawnIO drivert egy gombbal: Beállítások → Hardware access.</p>
+        <h3 data-hu="Opcionális: PawnIO">Optional: PawnIO</h3>
+        <p data-hu="A magonkénti CPU hőfokokhoz telepítsd a PawnIO drivert egy gombbal: Beállítások → Hardware access.">For per-core CPU temperatures install the PawnIO driver with one button in Settings → Hardware access.</p>
       </div>
     </div>
 
     <div class="final">
       <img src="logo.svg" alt="">
-      <h2 data-en="Give it a try">Próbáld ki</h2>
-      <p class="sub" data-en="Free download for Windows 10 and 11 (64-bit).">Ingyenes letöltés Windows 10-re és 11-re (64 bites).</p>
+      <h2 data-hu="Próbáld ki">Give it a try</h2>
+      <p class="sub" data-hu="Ingyenes letöltés Windows 10-re és 11-re (64 bites).">Free download for Windows 10 and 11 (64-bit).</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-          <span><span data-en="Download DMonitor">DMonitor letöltése</span><small class="ver">DMonitor.exe</small></span>
+          <span><span data-hu="DMonitor letöltése">Download DMonitor</span><small class="ver">DMonitor.exe</small></span>
         </a>
-        <a class="btn" href="https://github.com/tothdavid201/DMonitor/releases" data-en="All releases">Összes kiadás</a>
+        <a class="btn" href="https://github.com/tothdavid201/DMonitor/releases" data-hu="Összes kiadás">All releases</a>
       </div>
     </div>
   </div>
@@ -429,17 +427,17 @@
 <footer>
   <div class="wrap">
     <span>DMonitor · Rust + egui · <a href="https://github.com/tothdavid201/DMonitor">GitHub</a></span>
-    <span data-en="Includes the PawnIO IntelMSR module (LGPL-2.1). HWMonitor is a trademark of CPUID; DMonitor is an independent project.">Tartalmazza a PawnIO IntelMSR modult (LGPL-2.1). A HWMonitor a CPUID védjegye; a DMonitor független projekt.</span>
+    <span data-hu="Tartalmazza a PawnIO IntelMSR modult (LGPL-2.1).">Includes the PawnIO IntelMSR module (LGPL-2.1).</span>
   </div>
 </footer>
 
 <script>
-  // Language: remembered choice, else the browser's language (Hungarian or English).
-  const nodes = document.querySelectorAll('[data-en]');
-  nodes.forEach(n => { n.dataset.hu = n.innerHTML; });
-  const titles = { hu: document.title, en: 'DMonitor: hardware sensor monitor for Windows' };
+  // Language: English by default, Hungarian when chosen (the choice is remembered).
+  const nodes = document.querySelectorAll('[data-hu]');
+  nodes.forEach(n => { n.dataset.en = n.innerHTML; });
+  const titles = { en: document.title, hu: 'DMonitor: hardverszenzor-monitor Windowsra' };
   function setLang(l) {
-    nodes.forEach(n => { n.innerHTML = l === 'en' ? n.dataset.en : n.dataset.hu; });
+    nodes.forEach(n => { n.innerHTML = l === 'hu' ? n.dataset.hu : n.dataset.en; });
     document.documentElement.lang = l;
     document.title = titles[l];
     document.querySelectorAll('.lang button').forEach(b => b.classList.toggle('on', b.dataset.lang === l));
@@ -447,7 +445,7 @@
   }
   let lang = null;
   try { lang = localStorage.getItem('dmonitor-lang'); } catch (e) {}
-  if (!lang) lang = (navigator.language || 'en').toLowerCase().startsWith('hu') ? 'hu' : 'en';
+  if (lang !== 'hu') lang = 'en';
   setLang(lang);
   document.querySelectorAll('.lang button').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
 

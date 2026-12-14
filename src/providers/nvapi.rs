@@ -177,7 +177,7 @@ impl NvApi {
         mask
     }
 
-    /// Load per engine domain, the same breakdown HWMonitor shows.
+    /// Load per engine domain (GPU, frame buffer, video engine, bus interface).
     pub fn loads(&self, g: &NvGpu) -> NvLoads {
         let mut out = NvLoads::default();
         let Some(f) = self.dynamic_pstates else { return out };

@@ -1,125 +1,128 @@
 <p align="center"><img src="assets/dmonitor_128.png" width="96" alt="DMonitor logo"></p>
 
 <h1 align="center">DMonitor</h1>
-<p align="center">Modern hardverszenzor-monitor Windowsra, Rustban. A HWMonitor-féle fa nézet, mentett sablonokkal, grafikonokkal és egy kattintásos képmentéssel.</p>
+<p align="center"><b>English</b> · <a href="README.hu.md">Magyar</a></p>
+<p align="center">A modern hardware sensor monitor for Windows, written in Rust. A clean tree view of every sensor, with saved templates, graphs and one-click snapshots.</p>
 
 <p align="center">
-  <a href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe"><b>⬇ Letöltés (DMonitor.exe)</b></a>
+  <a href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe"><b>⬇ Download (DMonitor.exe)</b></a>
   &nbsp;·&nbsp;
-  <a href="https://tothdavid201.github.io/DMonitor/">Weboldal</a>
+  <a href="https://tothdavid201.github.io/DMonitor/">Website</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/tothdavid201/DMonitor/releases">Kiadások</a>
+  <a href="https://github.com/tothdavid201/DMonitor/releases">Releases</a>
 </p>
 
 ![DMonitor](docs/screenshot.png)
 
-## Mit tud
+## Features
 
 | | |
 |---|---|
-| **Fa nézet** | Eszköz → szenzortípus → szenzor (→ al-szenzor, pl. magonkénti órajel), Érték / Min / Max / Átlag / Előzmény oszlopokkal |
-| **Rugalmas oszlopok** | Oszlopcím húzása: **átrendezés**. Oszlopszél húzása: **szélesség**, dupla katt a szélen: **automatikus illesztés**. A fejlécen jobb klikk: oszlopok be/ki, sorrend, „kitöltés az ablak szélességére”, visszaállítás. Széles ablaknál nincs többé nagy rés a nevek és az értékek között. |
-| **Húzd és ejtsd** | **Eszköz** fejlécének húzása: eszközök sorrendje. **Típuscsoport** (pl. Clocks) húzása: a típusok sorrendje minden eszközben. **Kedvencek** húzása: kedvencek sorrendje. Eszközre jobb klikk: Fel / Le / sorrend visszaállítása. |
-| **Sablonok** | Mentett nézetek: látható típusok, eszközök, sorrend, kinyitott csoportok, elrejtett szenzorok, oszlopelrendezés (sorrend + szélesség). Egy kattintás vagy `Ctrl+1…9`. Beépített: *All sensors, Temperatures, Thermals & Fans, Performance, GPU, Storage, Battery*. Módosítás után `•` jelzés, Mentés / Visszaállítás gomb. Indítási sablon beállítható. |
-| **Típus-chipek** | Kattintás: típus be/ki. **Shift/Ctrl+kattintás vagy dupla katt: csak ez a típus, minden eszközben kinyitva.** Jobb klikk: kinyitás / becsukás mindenhol. |
-| **Csoport-fejléc** | Kattintás: nyit/csuk. **Shift+kattintás: ugyanazt a típust minden eszközben nyitja/csukja.** |
-| **Snapshot** 📷 | A látható sorokat **teljes hosszban** (nem csak a képernyőn látszó részt) szép PNG kártyára rendereli: logó, gépnév, idő, sablonnév, mini grafikonok. Mentés a `Képek\DMonitor` mappába és vágólapra. `Ctrl+S` / `F12`, 1×/2×/3× felbontás. |
-| **Kedvencek** ★ | Bármely szenzor kitűzhető (dupla katt / jobb klikk), a lista tetején jelenik meg. |
-| **Részletes grafikon** | Szenzorra kattintva alul nagy grafikon (utolsó 15 perc), hover-értékkel és Most/Min/Max/Átlag értékekkel. |
-| **Keresés** | `Ctrl+F`: szűrés eszköz-, típus- vagy szenzornévre. |
-| **CSV naplózás** | `F5`: minden szenzor CSV-be (`Dokumentumok\DMonitor\Logs`), Excel-barát. |
-| **Egyéb** | Eszköz-összegzés a fejlécsorban (pl. `70°C · 12% · 4.55 GHz · 16.6 W`), színezett értékek állítható hőfok-küszöbbel, °C/°F, mindig felül, kompakt sorok, szövegként másolás (`Ctrl+Shift+C`), Min/Max nullázás (`Ctrl+R`), mindent kinyit/becsuk (`Ctrl+E` / `Ctrl+Shift+E`), elrejtett eszközök/szenzorok. |
+| **Tree view** | Device → sensor type → sensor (→ sub-sensor, e.g. per-core clocks), with Value / Min / Max / Average / History columns |
+| **Flexible columns** | Drag a column title to **reorder**, drag its edge to **resize**, double-click the edge to **auto-fit**. Right-click the header: show / hide columns, order, reset. In wide windows the columns **stretch proportionally** (the history graph the most); the widths you set act as minimums. |
+| **Drag & drop** | Drag a **device** header to reorder devices, a **type group** (e.g. Clocks) to reorder types in every device, **favorites** to reorder favorites. Right-click a device: Up / Down / reset order. |
+| **Templates** | Saved views: visible types, devices, order, expanded groups, hidden sensors and the column layout (order + width). One click or `Ctrl+1…9`. Built in: *All sensors, Temperatures, Thermals & Fans, Performance, GPU, Storage, Battery*. A `•` marks a modified template, with Save / Revert buttons. A startup template can be set. |
+| **Type chips** | Click: show / hide a type. **Shift/Ctrl+click or double-click: only this type, expanded in every device.** Right-click: expand / collapse everywhere. |
+| **Group headers** | Click: expand / collapse. **Shift+click: expand / collapse the same type in every device.** |
+| **Snapshot** 📷 | Renders the visible rows **at full length** (not just what fits on screen) onto a clean PNG card: logo, time, template name, mini graphs. Saved to `Pictures\DMonitor` and copied to the clipboard. `Ctrl+S` / `F12`, 1×/2×/3× resolution. |
+| **Favorites** ★ | Pin any sensor (double-click / right-click); favorites show at the top. |
+| **Detail graph** | Click a sensor for a large graph of the last 15 minutes, with hover values and Now / Min / Max / Avg. |
+| **Search** | `Ctrl+F`: filter by device, type or sensor name. |
+| **CSV logging** | `F5`: every sensor to CSV (`Documents\DMonitor\Logs`), Excel friendly. |
+| **Language** | English by default; switch to Hungarian in Settings → *Language* (instantly, no restart). Sensor names stay in English. |
+| **More** | Device summary in the device row (e.g. `70°C · 12% · 4.55 GHz · 16.6 W`), colored values with adjustable temperature thresholds, °C/°F, always on top, compact rows, copy as text (`Ctrl+Shift+C`), reset Min/Max (`Ctrl+R`), expand / collapse all (`Ctrl+E` / `Ctrl+Shift+E`), hidden devices / sensors. |
 
 ![Snapshot](docs/snapshot-temperatures.png)
 
-## Crash Watch (crash-figyelő) ♥
+## Crash Watch ♥
 
-A DMonitor futás közben egy **„fekete dobozt”** vezet: minden szenzor utolsó 10 percét memóriában tartja, és kis, forgó CSV szeletekben (2–3 mp-enként fsync-elve) a lemezre is írja. Így kékhalál vagy áramszünet után is megmarad, mi történt a legvégén.
+While it runs, DMonitor keeps a **black box**: the last 10 minutes of every sensor in memory and in small rotating CSV segments on disk (fsynced every 2–3 s), so the final minutes survive a blue screen or a power cut.
 
-| Mit érzékel | Hogyan |
+| What it detects | How |
 |---|---|
-| **Kékhalál (BSOD)** | Újraindítás után: `WER-SystemErrorReporting 1001`, `Kernel-Power 41` stop kóddal. A stop kód neve és magyarázata (pl. `0x116 VIDEO_TDR_FAILURE` → GPU driver) |
-| **Váratlan leállás / lefagyás** | `Kernel-Power 41` stop kód nélkül, `EventLog 6008`, nyomva tartott bekapcsológomb felismerése. A normál Windows leállást (`1074`/`6006`/`13`) **nem** jelzi hibának |
-| **Program összeomlása** | Élőben, 5 mp-enként: `Application Error 1000`. App neve, hibás modul (pl. NVIDIA driver DLL), kivételkód magyarázattal (`c0000005`, `c000001d`, …) |
-| **GPU driver reset** | `Display 4101`, `nvlddmkm` Xid, `LiveKernelEvent 141/117/1b0/193` |
-| **Hardverhiba** | `WHEA-Logger` (fatális és javított), CPU fojtás a firmware-től, kevés memória, lemezhibák |
-| **A DMonitor saját összeomlása** | Panic hook és natív kivételszűrő, a következő indításkor jelentéssel |
+| **Blue screen (BSOD)** | After the reboot: `WER-SystemErrorReporting 1001`, `Kernel-Power 41` with a stop code. The stop code's name and meaning (e.g. `0x116 VIDEO_TDR_FAILURE` → GPU driver) |
+| **Unexpected shutdown / freeze** | `Kernel-Power 41` without a stop code, `EventLog 6008`, a held power button. Normal Windows shutdowns (`1074`/`6006`/`13`) are **not** reported |
+| **App crashes** | Live, every 5 s: `Application Error 1000`. App name, faulting module (e.g. an NVIDIA driver DLL), exception code with an explanation (`c0000005`, `c000001d`, …) |
+| **GPU driver resets** | `Display 4101`, `nvlddmkm` Xid, `LiveKernelEvent 141/117/1b0/193` |
+| **Hardware errors** | `WHEA-Logger` (fatal and corrected), firmware CPU throttling, low memory, disk errors |
+| **DMonitor's own crashes** | Panic hook and native exception filter, reported at the next start |
 
-Minden eseményhez **jelentés** készül (Crash Watch ablak + `report.html` + `sensors.csv`):
-* **Valószínű okok:** a stop kód vagy kivétel jelentése, és szenzoralapú szabályok. Ilyen például a CPU ≥ 95 °C, a GPU ≥ 88 °C, az SSD ≥ 72 °C, a GPU termikus fojtása vagy teljesítménylimitje, az órajel-esés terhelés alatt, a megtelt RAM/commit/VRAM, a lemerült akku, a leállt ventilátor, illetve a terhelés vagy üresjárat jellege.
-* **Utolsó értékek:** utolsó, max (utolsó 30 mp), max és átlag (5 perc).
-* **Grafikonok** az esemény előtti percekről.
+Every incident gets a **report** (Crash Watch window + `report.html` + `sensors.csv`):
+* **Likely causes:** the meaning of the stop code or exception, plus sensor-based rules: CPU ≥ 95 °C, GPU ≥ 88 °C, SSD ≥ 72 °C, GPU thermal throttling or power limit, clock drops under load, full RAM / commit / VRAM, empty battery, stopped fan, load vs. idle pattern.
+* **Final readings:** last, max (last 30 s), max and average (5 minutes).
+* **Graphs** of the minutes before the incident.
 
-Rendszerösszeomlás után az ablak magától megnyílik; élő eseménynél értesítés jön „View report” linkkel. A fejlécben a ♥ gomb pirossal jelzi az új jelentéseket. A jelentések helye: `%APPDATA%\DMonitor\crash\incidents`.
+After a system crash the window opens by itself; live incidents raise a notification with a "View report" link. The ♥ button in the header turns red for new reports. Reports live in `%APPDATA%\DMonitor\crash\incidents`.
 
-## Szenzorforrások (kernel driver nélkül)
+## Sensor sources (no kernel driver needed)
 
-| Eszköz | Forrás | Adatok |
+| Device | Source | Data |
 |---|---|---|
-| CPU | PDH *Processor Information*, *Energy Meter* (Intel RAPL), topológia API | Effektív órajel magonként (P/E mag felismerés), terhelés szálanként, Package / IA Cores / GT / DRAM fogyasztás |
-| CPU (PawnIO, admin) | [PawnIO](https://pawnio.eu) driver + beépített `IntelMSR` modul, **csak olvasás** | **Magonkénti hőfok** (Cores (Max) + Core #n), **Package**, **VID** magonként, **PL1 / PL2 / PL4** |
-| Alaplap | ACPI hőzónák (PDH), **ASUS ATK ACPI** (`\\.\ATKACPI`) | `\_TZ.*` hőfokok; ASUS gépeken CPU / PCH / GPU hőfok és ventilátor-RPM |
-| GPU (bármely gyártó) | DXGI + PDH *GPU Engine* / *GPU Adapter Memory* | 3D / Copy / Video / Compute terhelés, dedikált és megosztott memória |
-| NVIDIA GPU | NVML (`nvml.dll`) + NVAPI (`nvapi64.dll`) | HWMonitor-féle nevekkel: **GPU feszültség**, GPU / **Hot Spot** (+ Memory Junction / Board, ha van), GPU teljesítmény + Power Limit, Graphics / Memory / Video órajel, GPU / Memory / **Frame Buffer** / **Video Engine** / **Bus Interface** / 3D / Copy terhelés, Dedicated / Shared Memory, PCIe, Power / Temperature / Utilization Limit, P-state |
-| NVMe SSD | `IOCTL_STORAGE_QUERY_PROPERTY` (NVMe SMART log) | Hőfokok, állapot %, tartalék, bekapcsolt órák, ciklusok, nem biztonságos leállások, média hibák, olvasott/írt TB |
-| Lemezek | PDH *PhysicalDisk*, `GetDiskFreeSpaceEx` | Foglaltság, aktivitás, olvasás/írás MB/s, IOPS, késleltetés |
-| Akkumulátor | Battery IOCTL (`starship-battery`) | Feszültség, töltés/merítés W, tervezett / teljes / aktuális kapacitás, kopás, töltöttség, ciklusszám |
-| Memória | `GlobalMemoryStatusEx` | Fizikai és virtuális (commit) használat |
-| Hálózat | PDH *Network Adapter / Interface* | Le/fel sebesség, munkamenet-forgalom (virtuális adapterek csak forgalom után) |
+| CPU | PDH *Processor Information*, *Energy Meter* (Intel RAPL), topology API | Effective clock per core (P/E core aware), load per thread, Package / IA Cores / GT / DRAM power |
+| CPU (PawnIO, admin) | [PawnIO](https://pawnio.eu) driver + the bundled `IntelMSR` module, **read-only** | **Per-core temperatures** (Cores (Max) + Core #n), **Package**, **VID** per core, **PL1 / PL2 / PL4** |
+| Mainboard | ACPI thermal zones (PDH), **ASUS ATK ACPI** (`\\.\ATKACPI`) | `\_TZ.*` temperatures; on ASUS machines CPU / PCH / GPU temperature and fan RPM |
+| GPU (any vendor) | DXGI + PDH *GPU Engine* / *GPU Adapter Memory* | 3D / Copy / Video / Compute load, dedicated and shared memory |
+| NVIDIA GPU | NVML (`nvml.dll`) + NVAPI (`nvapi64.dll`) | **GPU voltage**, GPU / **Hot Spot** (+ Memory Junction / Board when present), GPU power + Power Limit, Graphics / Memory / Video clocks, GPU / Memory / **Frame Buffer** / **Video Engine** / **Bus Interface** / 3D / Copy load, Dedicated / Shared Memory, PCIe, Power / Temperature / Utilization limits, P-state |
+| NVMe SSD | `IOCTL_STORAGE_QUERY_PROPERTY` (NVMe SMART log) | Temperatures, health %, spare, power-on hours, cycles, unsafe shutdowns, media errors, TB read / written |
+| Disks | PDH *PhysicalDisk*, `GetDiskFreeSpaceEx` | Used space, activity, read / write MB/s, IOPS, latency |
+| Battery | Battery IOCTL (`starship-battery`) | Voltage, charge / discharge W, design / full / current capacity, wear, charge level, cycle count |
+| Memory | `GlobalMemoryStatusEx` | Physical and virtual (commit) usage |
+| Network | PDH *Network Adapter / Interface* | Down / up speed, session traffic (virtual adapters only after traffic) |
 
-**Rendszergazda mód:** a DMonitor alapból rendszergazdaként indul (UAC kérdés, mint a HWMonitornál), mert a magonkénti CPU adatokhoz kell. Ha a UAC-ot elutasítod, admin nélkül fut tovább. A PawnIO-n kívül minden adat így is olvasható. Kikapcsolás: Beállítások → *Hardware access* → „Always start as administrator”, vagy a `--no-elevate` kapcsoló.
+**Administrator mode:** DMonitor starts as administrator by default (UAC prompt) because the per-core CPU data needs it. Decline the prompt and it keeps running without admin rights; everything except PawnIO still works. Turn it off in Settings → *Hardware access* → "Always start as administrator", or use `--no-elevate`.
 
-**PawnIO:** ingyenes, aláírt, nyílt forrású driver. Ha nincs telepítve, a Beállítások → *Hardware access* részben egy gombbal feltelepíthető (`winget install namazso.PawnIO`). Az állapotsor jelzi, ha a magonkénti hőfokok ki vannak kapcsolva. A DMonitor a hivatalos `IntelMSR.bin` modult tartalmazza ([PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, LGPL-2.1, licenc: `assets/pawnio/COPYING`), és csak olvasható regisztereket kérdez le.
+**PawnIO:** a free, signed, open-source driver. If it is missing, Settings → *Hardware access* installs it with one button (`winget install namazso.PawnIO`). The status bar tells you when per-core temperatures are off. DMonitor ships the official `IntelMSR.bin` module ([PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, LGPL-2.1, license: `assets/pawnio/COPYING`) and only reads registers.
 
-## Frissítések
+## Updates
 
-A DMonitor indításkor (és futás közben naponta egyszer) megnézi a GitHubon a legújabb kiadást. Ha van újabb, a fejlécben megjelenik egy zöld **Update** gomb és egy értesítés. Az **Install & restart** letölti az új `DMonitor.exe`-t, ellenőrzi a méretét és az SHA-256 lenyomatát (a GitHub által közölt digest alapján), kicseréli a futó exét, és újraindul. Egy verzió kihagyható („Skip this version”), az automatikus ellenőrzés kikapcsolható: Beállítások → *Updates*. Az ellenőrzés egyetlen kérés az `api.github.com` felé, a gépről semmilyen adatot nem küld.
+At start (and once a day while running) DMonitor looks for the latest release on GitHub. When there is a newer one, a green **Update** button and a notification appear. **Install & restart** downloads the new `DMonitor.exe`, checks its size and SHA-256 (against GitHub's published digest), swaps the running exe and restarts. You can skip a version ("Skip this version") or turn the check off in Settings → *Updates*. The check is a single request to `api.github.com`; nothing about your PC is sent.
 
-**Új verzió kiadása** (fejlesztőknek): egy parancs, ami átírja a verziót a `Cargo.toml`-ban, lefordítja az exét, commitol, taggel, pushol, és létrehozza a GitHub kiadást a `DMonitor.exe`-vel:
+**Publishing a new version** (for developers): one command sets the version in `Cargo.toml`, builds the exe, commits, tags, pushes and creates the GitHub release with `DMonitor.exe` attached:
 
 ```powershell
-.\scripts\release.ps1 0.2.0 -Notes "- Új: ...`n- Javítás: ..."
+.\scripts\release.ps1 0.2.0 -Notes "- New: ...`n- Fixed: ..."
 ```
 
-A futó DMonitorok a következő indításkor (vagy legkésőbb egy napon belül) felajánlják a frissítést.
+Running copies of DMonitor offer the update at their next start (or within a day).
 
-### Korlátok
+### Limitations
 
-Még hiányzik a HWMonitorhoz képest: SuperIO feszültségek/ventilátorok asztali alaplapokon, a GPU tápágai (Core Power Supply / Frame Buffer / 8-PIN feszültség-áram), a GPU Crossbar / System Domain órajelei, az IccMax, valamint AMD processzoron a magonkénti hőfok (ahhoz másik PawnIO modul kell). SATA SMART attribútumok egyelőre nincsenek (csak NVMe), AMD/Intel dGPU hőfok sincs (csak terhelés és memória).
+Not supported yet: SuperIO voltages / fans on desktop boards, GPU power rails (Core Power Supply / Frame Buffer / 8-PIN voltage and current), GPU Crossbar / System Domain clocks, IccMax, and per-core temperatures on AMD CPUs (that needs another PawnIO module). No SATA SMART attributes yet (NVMe only), and no AMD/Intel dGPU temperatures (load and memory only).
 
-## Build és futtatás
+## Build and run
 
 ```powershell
 cargo build --release
 .\target\release\dmonitor.exe
 ```
 
-* `dmonitor.exe --dump` / `--dump-file <fájl>`: minden szenzor kiírása (konzolra vagy fájlba), PawnIO-állapottal és provider-időzítésekkel
-* `dmonitor.exe --no-elevate`: indulás rendszergazda kérés nélkül
-* `dmonitor.exe --export-logo <mappa>`: a logó PNG-k és `.ico` exportja
-* `dmonitor.exe --check-update`: van-e újabb kiadás a GitHubon
-* `dmonitor.exe --install-update [--force]`: a legújabb kiadás letöltése és telepítése grafikus felület nélkül
-* `dmonitor.exe --crash-analyze-days <n>`: az utolsó n nap legutóbbi váratlan leállásáról / kékhaláláról jelentés készül a valódi eseménynaplóból (szenzoradat nélkül)
+* `dmonitor.exe --dump` / `--dump-file <file>`: print every sensor (to the console or a file), with PawnIO status and provider timings
+* `dmonitor.exe --no-elevate`: start without asking for admin rights
+* `dmonitor.exe --export-logo <dir>`: export the logo PNGs and `.ico`
+* `dmonitor.exe --check-update`: is there a newer release on GitHub?
+* `dmonitor.exe --install-update [--force]`: download and install the latest release without the UI
+* `dmonitor.exe --crash-analyze-days <n>`: report on the latest unexpected shutdown / blue screen of the last n days from the real event log (no sensor data)
 
-A beállítások és sablonok helye: `%APPDATA%\DMonitor\config.json`. **Hordozható mód** (Beállítások → Templates & data): ha az exe mellett van egy `dmonitor.json`, az app azt használja, és semmit nem ír az `%APPDATA%`-ba. Ez pendrive-on is kényelmes.
+Settings and templates live in `%APPDATA%\DMonitor\config.json`. **Portable mode** (Settings → Templates & data): with a `dmonitor.json` next to the exe the app uses that and writes nothing to `%APPDATA%`, handy on a USB stick.
 
-## Felépítés
+## Structure
 
 ```
 src/
-  main.rs          ablak, ikon, CLI kapcsolók
-  app.rs           egész UI: fa tábla, sablonsáv, típus-chipek, grafikon, beállítások, gyorsbillentyűk
-  theme.rs         sötét téma, színek, Segoe UI + Phosphor ikonok
-  model.rs         Hardware → SensorGroup → Sensor modell, mértékegységek
-  monitor.rs       háttérszál: mintavétel, min/max/átlag/előzmény, CSV napló
-  config.rs        beállítások + nézet sablonok (ViewState)
-  snapshot.rs      teljes hosszú PNG renderelés (tiny-skia + ab_glyph)
-  crash/           Crash Watch: recorder.rs (fekete doboz), events.rs (eseménynapló), analysis.rs (okok), report.rs (HTML), mod.rs (figyelő, session, panic hook)
-  crash_view.rs    Crash Watch ablak
-  update.rs        frissítéskeresés (GitHub Releases, WinHTTP), letöltés, SHA-256, exe csere
-  update_view.rs   frissítés gomb, ablak és beállítások
-  logo.rs          procedurális logó (az app ikon és az exe .ico is ebből készül, build.rs)
+  main.rs          window, icon, CLI switches
+  app.rs           the whole UI: tree table, template bar, type chips, graph, settings, shortcuts
+  theme.rs         dark theme, colors, Segoe UI + Phosphor icons
+  i18n/            UI language: t() / tr!() lookup, Hungarian dictionaries (hu_ui.rs, hu_crash.rs)
+  model.rs         Hardware → SensorGroup → Sensor model, units
+  monitor.rs       background thread: sampling, min/max/avg/history, CSV log
+  config.rs        settings + view templates (ViewState)
+  snapshot.rs      full-length PNG rendering (tiny-skia + ab_glyph)
+  crash/           Crash Watch: recorder.rs (black box), events.rs (event log), analysis.rs (causes), report.rs (HTML), mod.rs (watcher, session, panic hook)
+  crash_view.rs    Crash Watch window
+  update.rs        update check (GitHub Releases, WinHTTP), download, SHA-256, exe swap
+  update_view.rs   update button, window and settings
+  logo.rs          procedural logo (the app icon and the exe .ico are rendered from it, build.rs)
   providers/       cpu (+ PawnIO MSR), system (ACPI + ASUS ATK), memory, gpu (DXGI/PDH/NVML/NVAPI), nvapi, pawnio, storage (NVMe SMART), battery, network, pdh, win
 ```
 
-Renderer: eframe/egui **glow (OpenGL)**. A wgpu-t is kipróbáltam, de DX12-vel ~380 MB memóriát használt, mert mindkét GPU-n létrehoz egy próbaeszközt. OpenGL-lel kb. 170 MB NVML nélkül, és az exe 10,5 MB.
+Renderer: eframe/egui **glow (OpenGL)**. wgpu was tried too, but with DX12 it used ~380 MB of memory because it creates a probe device on both GPUs. With OpenGL it is about 170 MB without NVML, and the exe is about 11 MB.

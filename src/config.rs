@@ -19,21 +19,21 @@ impl ColumnId {
 
     pub fn header(self) -> &'static str {
         match self {
-            ColumnId::Value => "VALUE",
-            ColumnId::Min => "MIN",
-            ColumnId::Max => "MAX",
-            ColumnId::Avg => "AVG",
-            ColumnId::Graph => "HISTORY",
+            ColumnId::Value => crate::i18n::t("VALUE"),
+            ColumnId::Min => crate::i18n::t("MIN"),
+            ColumnId::Max => crate::i18n::t("MAX"),
+            ColumnId::Avg => crate::i18n::t("AVG"),
+            ColumnId::Graph => crate::i18n::t("HISTORY"),
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
-            ColumnId::Value => "Value",
-            ColumnId::Min => "Min",
-            ColumnId::Max => "Max",
-            ColumnId::Avg => "Average",
-            ColumnId::Graph => "History graph",
+            ColumnId::Value => crate::i18n::t("Value"),
+            ColumnId::Min => crate::i18n::t("Min"),
+            ColumnId::Max => crate::i18n::t("Max"),
+            ColumnId::Avg => crate::i18n::t("Average"),
+            ColumnId::Graph => crate::i18n::t("History graph"),
         }
     }
 
@@ -68,8 +68,9 @@ pub const COL_MAX_W: f32 = 900.0;
 #[serde(default)]
 pub struct Columns {
     pub name_width: f32,
-    /// Stretch the sensor-name column so the table always fills the window.
-    pub fill: bool,
+    /// Stretch all columns proportionally (the graph the most) so the table fills wide windows.
+    /// The widths above are then the minimum widths.
+    pub stretch: bool,
     pub list: Vec<Column>,
 }
 
@@ -77,7 +78,7 @@ impl Default for Columns {
     fn default() -> Self {
         Self {
             name_width: 340.0,
-            fill: false,
+            stretch: true,
             list: ColumnId::ALL
                 .iter()
                 .map(|&id| Column { id, visible: id != ColumnId::Avg, width: id.default_width() })
@@ -102,7 +103,15 @@ impl Columns {
 
     pub fn set_width(&mut self, id: ColumnId, w: f32) {
         if let Some(c) = self.get_mut(id) {
-            c.width = w.clamp(id.min_width(), COL_MAX_W).round();
+            // Not rounded: while stretched, a drag adds fractions of a pixel per frame.
+            c.width = w.clamp(id.min_width(), COL_MAX_W);
+        }
+    }
+
+    pub fn round_widths(&mut self) {
+        self.name_width = self.name_width.round();
+        for c in &mut self.list {
+            c.width = c.width.round();
         }
     }
 
@@ -298,6 +307,8 @@ pub struct Config {
     pub check_updates: bool,
     /// A release the user chose to skip ("Skip this version").
     pub skip_version: Option<String>,
+    /// UI language (English by default).
+    pub language: crate::i18n::Lang,
 }
 
 impl Default for Config {
@@ -328,6 +339,7 @@ impl Default for Config {
             run_as_admin: true,
             check_updates: true,
             skip_version: None,
+            language: crate::i18n::Lang::En,
         }
     }
 }

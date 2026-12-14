@@ -38,8 +38,16 @@ pub struct LatestIncident {
 pub struct CrashShared {
     pub rev: u64,
     pub armed: bool,
+    /// Status line, already in the UI language of the moment it was set.
     pub status: String,
     pub latest: Option<LatestIncident>,
+}
+
+impl CrashShared {
+    /// The status line in the current UI language (also covers a status stored in English).
+    pub fn status_text(&self) -> &str {
+        crate::i18n::td(&self.status)
+    }
 }
 
 pub fn dir() -> PathBuf {
@@ -141,10 +149,11 @@ impl CrashWatch {
         w
     }
 
-    fn set_status(&self, armed: bool, s: &str) {
+    /// `s` is the fixed English text (the translation key).
+    fn set_status(&self, armed: bool, s: &'static str) {
         let mut g = self.shared.lock().unwrap();
         g.armed = armed;
-        g.status = s.to_string();
+        g.status = crate::i18n::t(s).to_string();
     }
 
     fn publish(&self, inc: &Incident) {

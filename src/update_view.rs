@@ -59,7 +59,7 @@ impl DMonitorApp {
             State::Available(r) => {
                 if !self.update_hidden(&r.version) || self.update_manual {
                     self.toast = Some(Toast {
-                        text: format!("DMonitor {} is available", r.version),
+                        text: tr!("DMonitor {} is available", r.version),
                         path: None,
                         until: Instant::now() + Duration::from_secs(12),
                         error: false,
@@ -71,18 +71,18 @@ impl DMonitorApp {
             }
             State::UpToDate if self.update_manual => {
                 self.update_manual = false;
-                self.toast(format!("DMonitor {} is the latest version", update::CURRENT), None, false);
+                self.toast(tr!("DMonitor {} is the latest version", update::CURRENT), None, false);
             }
             State::Failed(e) if self.update_manual && !self.update_open => {
                 self.update_manual = false;
-                self.toast(format!("Update check failed: {}", e), None, true);
+                self.toast(tr!("Update check failed: {}", e), None, true);
             }
             State::Installed(r) => {
                 self.cfg.save();
                 if update::restart_into_new() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 } else {
-                    self.toast(format!("DMonitor {} installed. Restart the app to use it.", r.version), None, false);
+                    self.toast(tr!("DMonitor {} installed. Restart the app to use it.", r.version), None, false);
                 }
             }
             _ => {}
@@ -93,9 +93,9 @@ impl DMonitorApp {
     pub(super) fn update_button(&mut self, ui: &mut Ui) {
         let (label, tip) = match self.updater.state() {
             State::Available(r) if !self.update_hidden(&r.version) => {
-                (format!("{}  Update", ph::ARROW_CIRCLE_UP), format!("DMonitor {} is available (you have {})", r.version, update::CURRENT))
+                (format!("{}  {}", ph::ARROW_CIRCLE_UP, t("Update")), tr!("DMonitor {} is available (you have {})", r.version, update::CURRENT))
             }
-            State::Downloading(r, p) => (format!("{}  {:.0}%", ph::DOWNLOAD_SIMPLE, p * 100.0), format!("Downloading DMonitor {}", r.version)),
+            State::Downloading(r, p) => (format!("{}  {:.0}%", ph::DOWNLOAD_SIMPLE, p * 100.0), tr!("Downloading DMonitor {}", r.version)),
             _ => return,
         };
         let b = egui::Button::new(RichText::new(label).color(Color32::from_rgb(0x04, 0x1B, 0x12)).font(font_sb(13.0)))
@@ -112,7 +112,7 @@ impl DMonitorApp {
             return;
         }
         let mut open = true;
-        egui::Window::new(format!("{}  DMonitor update", ph::ARROW_CIRCLE_UP))
+        egui::Window::new(format!("{}  {}", ph::ARROW_CIRCLE_UP, t("DMonitor update")))
             .id(Id::unique("update-window"))
             .open(&mut open)
             .collapsible(false)
@@ -132,10 +132,10 @@ impl DMonitorApp {
         match &rel {
             Some(r) => {
                 ui.label(RichText::new(format!("DMonitor {}", r.version)).font(font_sb(18.0)).color(TEXT));
-                let released = if r.published.is_empty() { String::new() } else { format!("  ·  released {}", r.published) };
-                ui.label(RichText::new(format!("You have {}{}", update::CURRENT, released)).size(12.0).color(TEXT_DIM));
+                let released = if r.published.is_empty() { String::new() } else { format!("  ·  {}", tr!("released {}", r.published)) };
+                ui.label(RichText::new(format!("{}{}", tr!("You have {}", update::CURRENT), released)).size(12.0).color(TEXT_DIM));
                 ui.add_space(8.0);
-                let notes = if r.notes.trim().is_empty() { "No release notes.".to_string() } else { pretty_notes(&r.notes) };
+                let notes = if r.notes.trim().is_empty() { t("No release notes.").to_string() } else { pretty_notes(&r.notes) };
                 let h = (ui.available_height() - 64.0).max(60.0);
                 Frame::NONE.fill(SURFACE).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                     egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
@@ -145,10 +145,10 @@ impl DMonitorApp {
             }
             None => {
                 let (icon, color, text) = match &st {
-                    State::Checking => (ph::ARROWS_CLOCKWISE, TEXT_DIM, "Checking GitHub for a new version…".to_string()),
+                    State::Checking => (ph::ARROWS_CLOCKWISE, TEXT_DIM, t("Checking GitHub for a new version…").to_string()),
                     State::Failed(e) => (ph::WARNING, HOT, e.clone()),
-                    State::UpToDate => (ph::SEAL_CHECK, OK, format!("DMonitor {} is the latest version.", update::CURRENT)),
-                    _ => (ph::ARROW_CIRCLE_UP, TEXT_DIM, format!("You have DMonitor {}.", update::CURRENT)),
+                    State::UpToDate => (ph::SEAL_CHECK, OK, tr!("DMonitor {} is the latest version.", update::CURRENT)),
+                    _ => (ph::ARROW_CIRCLE_UP, TEXT_DIM, tr!("You have DMonitor {}.", update::CURRENT)),
                 };
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -163,72 +163,72 @@ impl DMonitorApp {
                 ui.add(egui::ProgressBar::new(*p).show_percentage().animate(true));
             }
             State::Installed(_) => {
-                ui.label(RichText::new(format!("{}  Installed, restarting…", ph::CHECK_CIRCLE)).color(OK));
+                ui.label(RichText::new(format!("{}  {}", ph::CHECK_CIRCLE, t("Installed, restarting…"))).color(OK));
             }
             _ => {}
         }
         ui.horizontal(|ui| {
             if let (Some(r), State::Available(_)) = (&rel, &st) {
                 let b = egui::Button::new(
-                    RichText::new(format!("{}  Install & restart", ph::DOWNLOAD_SIMPLE)).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(13.0)),
+                    RichText::new(format!("{}  {}", ph::DOWNLOAD_SIMPLE, t("Install & restart"))).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(13.0)),
                 )
                 .fill(ACCENT)
                 .stroke(Stroke::NONE)
                 .min_size(vec2(0.0, 30.0));
-                if ui.add(b).on_hover_text("Downloads the new DMonitor.exe from GitHub, verifies it and replaces this one").clicked() {
+                if ui.add(b).on_hover_text(t("Downloads the new DMonitor.exe from GitHub, verifies it and replaces this one")).clicked() {
                     self.updater.install(r.clone());
                 }
-                if ui.button("Skip this version").clicked() {
+                if ui.button(t("Skip this version")).clicked() {
                     self.cfg.skip_version = Some(r.version.clone());
                     self.mark_dirty();
                     self.update_open = false;
                 }
             }
-            if matches!(st, State::Failed(_) | State::UpToDate | State::Idle) && ui.button(format!("{}  Check again", ph::ARROWS_CLOCKWISE)).clicked() {
+            if matches!(st, State::Failed(_) | State::UpToDate | State::Idle) && ui.button(format!("{}  {}", ph::ARROWS_CLOCKWISE, t("Check again"))).clicked() {
                 self.update_manual = true;
                 self.update_checked = Some(Instant::now());
                 self.updater.check();
             }
             let url = rel.as_ref().map(|r| r.url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(update::releases_page);
-            if ui.button(format!("{}  Release page", ph::ARROW_SQUARE_OUT)).clicked() {
+            if ui.button(format!("{}  {}", ph::ARROW_SQUARE_OUT, t("Release page"))).clicked() {
                 win::open_path(std::path::Path::new(&url));
             }
         });
     }
 
     pub(super) fn update_settings(&mut self, ui: &mut Ui) {
-        section(ui, "Updates");
+        section(ui, t("Updates"));
         let before = self.cfg.check_updates;
-        ui.checkbox(&mut self.cfg.check_updates, "Check for updates automatically")
-            .on_hover_text("One request to api.github.com at start and once a day. Nothing about your PC is sent.");
+        ui.checkbox(&mut self.cfg.check_updates, t("Check for updates automatically"))
+            .on_hover_text(t("One request to api.github.com at start and once a day. Nothing about your PC is sent."));
         if before != self.cfg.check_updates {
             self.mark_dirty();
         }
         let st = self.updater.state();
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.updater.busy(), egui::Button::new(format!("{}  Check now", ph::ARROWS_CLOCKWISE))).clicked() {
+            if ui.add_enabled(!self.updater.busy(), egui::Button::new(format!("{}  {}", ph::ARROWS_CLOCKWISE, t("Check now")))).clicked() {
                 self.update_manual = true;
                 self.update_checked = Some(Instant::now());
                 self.updater.check();
             }
             let (txt, col) = match &st {
-                State::Idle => (format!("Version {}", update::CURRENT), TEXT_DIM),
-                State::Checking => ("Checking…".to_string(), TEXT_DIM),
-                State::UpToDate => (format!("Version {} is the latest", update::CURRENT), OK),
-                State::Available(r) => (format!("Version {} is available", r.version), OK),
-                State::Downloading(r, p) => (format!("Downloading {}… {:.0}%", r.version, p * 100.0), TEXT_DIM),
-                State::Installed(r) => (format!("{} installed", r.version), OK),
+                State::Idle => (tr!("Version {}", update::CURRENT), TEXT_DIM),
+                State::Checking => (t("Checking…").to_string(), TEXT_DIM),
+                State::UpToDate => (tr!("Version {} is the latest", update::CURRENT), OK),
+                State::Available(r) => (tr!("Version {} is available", r.version), OK),
+                State::Downloading(r, p) => (tr!("Downloading {}… {}%", r.version, format!("{:.0}", p * 100.0)), TEXT_DIM),
+                State::Installed(r) => (tr!("{} installed", r.version), OK),
                 State::Failed(e) => (e.clone(), WARN),
             };
             ui.add(egui::Label::new(RichText::new(txt).size(12.0).color(col)).wrap());
-            if matches!(st, State::Available(_)) && ui.link("Details").clicked() {
+            if matches!(st, State::Available(_)) && ui.link(t("Details")).clicked() {
                 self.update_open = true;
             }
         });
         if let Some(v) = self.cfg.skip_version.clone() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Skipping version {}", v)).size(11.5).color(TEXT_FAINT));
-                if ui.small_button("Undo").clicked() {
+                ui.label(RichText::new(tr!("Skipping version {}", v)).size(11.5).color(TEXT_FAINT));
+                if ui.small_button(t("Undo")).clicked() {
                     self.cfg.skip_version = None;
                     self.mark_dirty();
                 }

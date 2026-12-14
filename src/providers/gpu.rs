@@ -197,14 +197,14 @@ impl GpuProvider {
             hw.add(SensorKind::Power, "limit", "Power Limit", Unit::Watt, Some(p as f64 / 1000.0));
         }
 
-        // Clocks (HWMonitor: Graphics, Memory, Video)
+        // Clocks: Graphics, Memory, Video
         for (clk, key, name) in [(Clock::Graphics, "graphics", "Graphics"), (Clock::Memory, "memory", "Memory"), (Clock::Video, "video", "Video")] {
             if let Ok(v) = d.clock_info(clk) {
                 hw.add(SensorKind::Clock, key, name, Unit::MHz, Some(v as f64));
             }
         }
 
-        // Utilization (HWMonitor: GPU, Memory, Frame Buffer, Video Engine, Bus Interface, …)
+        // Utilization: GPU, Memory, Frame Buffer, Video Engine, Bus Interface, …
         let loads = match (api, nv) {
             (Some(a), Some(g)) => a.loads(g),
             _ => Default::default(),
@@ -266,7 +266,7 @@ impl GpuProvider {
             hw.add(SensorKind::Throughput, "pcie_width", "PCIe Link Width", Unit::Lanes, Some(w as f64));
         }
 
-        // Performance limits (HWMonitor names)
+        // Performance limits
         if let Ok(r) = d.current_throttle_reasons() {
             let flag = |b: bool| Some(if b { 1.0 } else { 0.0 });
             hw.add(SensorKind::Performance, "pwr", "Power Limit", Unit::Flag, flag(r.contains(ThrottleReasons::SW_POWER_CAP)));
@@ -379,7 +379,7 @@ impl Provider for GpuProvider {
                     hw.add(SensorKind::Utilization, &key, label, Unit::Percent, Some(v));
                 }
             }
-            // HWMonitor lists the memory amounts under Utilization too.
+            // The memory amounts are listed under Utilization too.
             if let Some(&d) = dedicated.get(&a.luid) {
                 hw.add(SensorKind::Utilization, "dedicated", "Dedicated Memory", Unit::MegaByte, Some(d / 1048576.0));
             }

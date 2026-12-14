@@ -14,11 +14,11 @@ pub(super) fn sev_color(s: Severity) -> Color32 {
 }
 
 fn sev_label(s: Severity) -> &'static str {
-    match s {
+    t(match s {
         Severity::Critical => "CRITICAL",
         Severity::Warning => "WARNING",
         Severity::Info => "INFO",
-    }
+    })
 }
 
 fn incident_icon(k: IncidentKind) -> &'static str {
@@ -48,18 +48,18 @@ fn forward_fill(v: &[f32]) -> Vec<f32> {
 
 fn summary_text(inc: &Incident) -> String {
     let mut s = format!("{}\n{} · {}\n\n{}\n\n", inc.title, inc.kind.label(), local_time(inc.time_ms), inc.summary);
-    s.push_str("Likely causes & observations:\n");
+    s.push_str(t("Likely causes & observations:\n"));
     for f in &inc.findings {
         s.push_str(&format!("- [{}] {}: {}\n", sev_label(f.severity), f.title, f.detail));
     }
     if !inc.events.is_empty() {
-        s.push_str("\nWindows events:\n");
+        s.push_str(t("\nWindows events:\n"));
         for e in &inc.events {
             s.push_str(&format!("- {}  {}: {}\n", local_time(e.time_ms), e.source, e.text));
         }
     }
     if !inc.stats.is_empty() {
-        s.push_str("\nFinal readings (last / max 30 s / max 5 min):\n");
+        s.push_str(t("\nFinal readings (last / max 30 s / max 5 min):\n"));
         for k in &inc.stats {
             let f = |v: Option<f32>| v.map(|x| k.unit.format(x as f64, false)).unwrap_or("–".into());
             s.push_str(&format!("- {} › {}: {} / {} / {}\n", k.device, k.name, f(k.last), f(k.max_final), f(k.max)));
@@ -83,7 +83,7 @@ impl DMonitorApp {
                         self.crash_open = true;
                         self.crash_sel = Some(l.id.clone());
                     }
-                    let text = if l.after_restart { format!("Previous session ended with a crash: {}", l.title) } else { format!("Crash detected: {}", l.title) };
+                    let text = if l.after_restart { tr!("Previous session ended with a crash: {}", l.title) } else { tr!("Crash detected: {}", l.title) };
                     self.toast = Some(Toast { text, path: None, until: Instant::now() + Duration::from_secs(12), error: true, incident: Some(l.id), update: false });
                 }
             }
@@ -99,11 +99,11 @@ impl DMonitorApp {
     pub(super) fn crash_button(&mut self, ui: &mut Ui) {
         let unseen = self.crash_unseen();
         let armed = self.crash_status.armed;
-        let tip = format!(
+        let tip = tr!(
             "Crash Watch\n{}\n{} report(s){}",
-            self.crash_status.status,
+            self.crash_status.status_text(),
             self.crash_list.len(),
-            if unseen > 0 { format!(", {} new", unseen) } else { String::new() }
+            if unseen > 0 { tr!(", {} new", unseen) } else { String::new() }
         );
         let color = if unseen > 0 { HOT } else if armed { OK } else { TEXT_DIM };
         let b = egui::Button::new(RichText::new(ph::HEARTBEAT).size(17.0).color(color))
@@ -128,7 +128,7 @@ impl DMonitorApp {
             return;
         }
         let mut open = true;
-        egui::Window::new(format!("{}  Crash Watch", ph::HEARTBEAT))
+        egui::Window::new(format!("{}  {}", ph::HEARTBEAT, t("Crash Watch")))
             .id(Id::unique("crash-watch-window"))
             .open(&mut open)
             .collapsible(false)
@@ -143,14 +143,14 @@ impl DMonitorApp {
         ui.horizontal(|ui| {
             let armed = self.crash_status.armed;
             ui.label(RichText::new(ph::CIRCLE).size(11.0).color(if armed { OK } else { TEXT_FAINT }));
-            ui.label(RichText::new(&self.crash_status.status).size(12.5).color(TEXT_DIM));
+            ui.label(RichText::new(self.crash_status.status_text()).size(12.5).color(TEXT_DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(format!("{}  Reports folder", ph::FOLDER_OPEN)).clicked() {
+                if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Reports folder"))).clicked() {
                     let d = crash::dir().join("incidents");
                     let _ = std::fs::create_dir_all(&d);
                     win::reveal_in_explorer(&d);
                 }
-                if ui.button(format!("{}  Refresh", ph::ARROWS_CLOCKWISE)).clicked() {
+                if ui.button(format!("{}  {}", ph::ARROWS_CLOCKWISE, t("Refresh"))).clicked() {
                     self.crash_list = crash::list();
                 }
             });
@@ -162,14 +162,14 @@ impl DMonitorApp {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(ph::SHIELD_CHECK).size(42.0).color(OK));
                 ui.add_space(6.0);
-                ui.label(RichText::new("No crashes recorded").font(font_sb(16.0)));
+                ui.label(RichText::new(t("No crashes recorded")).font(font_sb(16.0)));
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(
+                    RichText::new(t(
                         "DMonitor keeps a rolling 10-minute black box of every sensor and watches Windows for blue screens,\n\
                          unexpected shutdowns, app crashes, GPU driver resets and hardware errors. When something happens,\n\
                          a report with the cause and the final temperatures appears here.",
-                    )
+                    ))
                     .size(12.5)
                     .color(TEXT_DIM),
                 );
@@ -258,7 +258,7 @@ impl DMonitorApp {
                         "{}  ·  {}  ·  {}",
                         inc.kind.label(),
                         local_time(inc.time_ms),
-                        if inc.after_restart { "found after the restart" } else { "detected live" }
+                        if inc.after_restart { t("found after the restart") } else { t("detected live") }
                     ))
                     .size(12.0)
                     .color(TEXT_DIM),
@@ -267,17 +267,17 @@ impl DMonitorApp {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(RichText::new(format!("{}  Open report", ph::FILE_HTML)).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(12.5))).fill(ACCENT)).clicked() {
+            if ui.add(egui::Button::new(RichText::new(format!("{}  {}", ph::FILE_HTML, t("Open report"))).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(12.5))).fill(ACCENT)).clicked() {
                 win::open_path(&crash::report_path(&inc.id));
             }
-            if ui.button(format!("{}  Files", ph::FOLDER_OPEN)).on_hover_text("report.html, incident.json and the recorded sensors.csv").clicked() {
+            if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Files"))).on_hover_text(t("report.html, incident.json and the recorded sensors.csv")).clicked() {
                 win::reveal_in_explorer(&crash::report_path(&inc.id));
             }
-            if ui.button(format!("{}  Copy as text", ph::COPY)).clicked() {
+            if ui.button(format!("{}  {}", ph::COPY, t("Copy as text"))).clicked() {
                 ui.ctx().copy_text(summary_text(inc));
-                self.toast("Report copied to clipboard", None, false);
+                self.toast(t("Report copied to clipboard"), None, false);
             }
-            if ui.button(RichText::new(format!("{}  Delete", ph::TRASH)).color(HOT)).clicked() {
+            if ui.button(RichText::new(format!("{}  {}", ph::TRASH, t("Delete"))).color(HOT)).clicked() {
                 crash::delete(&inc.id);
                 self.crash_list = crash::list();
                 self.crash_sel = None;
@@ -289,7 +289,7 @@ impl DMonitorApp {
             ui.label(RichText::new(&inc.summary).size(13.5).color(TEXT));
         });
 
-        section(ui, "Likely causes & observations");
+        section(ui, t("Likely causes & observations"));
         for f in &inc.findings {
             let fc = sev_color(f.severity);
             let resp = Frame::NONE
@@ -308,7 +308,7 @@ impl DMonitorApp {
         }
 
         if !inc.events.is_empty() {
-            section(ui, "Windows events");
+            section(ui, t("Windows events"));
             egui::Grid::new(("crash-events", &inc.id)).num_columns(3).striped(true).spacing(vec2(12.0, 4.0)).show(ui, |ui| {
                 for e in &inc.events {
                     ui.label(RichText::new(local_time(e.time_ms)).size(12.0).color(TEXT_FAINT));
@@ -320,11 +320,11 @@ impl DMonitorApp {
         }
 
         if !inc.stats.is_empty() {
-            section(ui, "Final sensor readings");
+            section(ui, t("Final sensor readings"));
             let f = |v: Option<f32>, u: Unit| v.map(|x| u.format(x as f64, self.cfg.fahrenheit)).unwrap_or_else(|| "–".into());
             egui::Grid::new(("crash-stats", &inc.id)).num_columns(5).striped(true).spacing(vec2(14.0, 3.0)).show(ui, |ui| {
                 for h in ["SENSOR", "LAST", "MAX · 30 S", "MAX · 5 MIN", "AVG · 5 MIN"] {
-                    ui.label(RichText::new(h).font(font_sb(10.5)).color(TEXT_FAINT));
+                    ui.label(RichText::new(t(h)).font(font_sb(10.5)).color(TEXT_FAINT));
                 }
                 ui.end_row();
                 for k in &inc.stats {
@@ -343,7 +343,7 @@ impl DMonitorApp {
         }
 
         if !inc.series.is_empty() {
-            section(ui, "Last minutes before the event (right edge = event)");
+            section(ui, t("Last minutes before the event (right edge = event)"));
             let w = ui.available_width();
             let cw = ((w - 10.0) / 2.0).max(200.0);
             for pair in inc.series.chunks(2) {
@@ -366,22 +366,22 @@ impl DMonitorApp {
     }
 
     pub(super) fn crash_settings(&mut self, ui: &mut Ui) {
-        section(ui, "Crash watch");
+        section(ui, t("Crash watch"));
         let before = (self.cfg.crash_watch, self.cfg.crash_watch_apps, self.cfg.crash_auto_open, self.cfg.crash_keep);
-        ui.checkbox(&mut self.cfg.crash_watch, "Record a black box of all sensors and detect crashes");
+        ui.checkbox(&mut self.cfg.crash_watch, t("Record a black box of all sensors and detect crashes"));
         ui.add_enabled_ui(self.cfg.crash_watch, |ui| {
-            ui.checkbox(&mut self.cfg.crash_watch_apps, "Also watch app crashes, GPU driver resets and hardware errors live");
-            ui.checkbox(&mut self.cfg.crash_auto_open, "Open Crash Watch automatically after a system crash");
+            ui.checkbox(&mut self.cfg.crash_watch_apps, t("Also watch app crashes, GPU driver resets and hardware errors live"));
+            ui.checkbox(&mut self.cfg.crash_auto_open, t("Open Crash Watch automatically after a system crash"));
             ui.horizontal(|ui| {
-                ui.label("Keep the last");
+                ui.label(t("Keep the last"));
                 ui.add(egui::DragValue::new(&mut self.cfg.crash_keep).range(5..=200));
-                ui.label("reports");
+                ui.label(t("reports"));
             });
         });
-        ui.label(RichText::new(&self.crash_status.status).size(11.0).color(TEXT_FAINT));
+        ui.label(RichText::new(self.crash_status.status_text()).size(11.0).color(TEXT_FAINT));
         if before != (self.cfg.crash_watch, self.cfg.crash_watch_apps, self.cfg.crash_auto_open, self.cfg.crash_keep) {
             if before.0 != self.cfg.crash_watch || before.1 != self.cfg.crash_watch_apps {
-                self.toast("Crash watch changes apply after restarting DMonitor", None, false);
+                self.toast(t("Crash watch changes apply after restarting DMonitor"), None, false);
             }
             self.mark_dirty();
         }

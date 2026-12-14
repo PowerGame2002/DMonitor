@@ -1,6 +1,7 @@
 //! Self-contained HTML crash report (dark theme, inline SVG charts).
 
 use super::analysis::{Incident, Severity};
+use crate::i18n::t;
 use std::fmt::Write as _;
 
 const LOGO: &str = include_str!("../../assets/logo.svg");
@@ -24,11 +25,11 @@ fn sev_class(s: Severity) -> &'static str {
 }
 
 fn sev_label(s: Severity) -> &'static str {
-    match s {
+    t(match s {
         Severity::Critical => "Critical",
         Severity::Warning => "Warning",
         Severity::Info => "Info",
-    }
+    })
 }
 
 fn color_for(kind: crate::model::SensorKind) -> &'static str {
@@ -46,7 +47,7 @@ fn color_for(kind: crate::model::SensorKind) -> &'static str {
 fn chart(values: &[f32], color: &str, unit: crate::model::Unit) -> String {
     let pts: Vec<(usize, f32)> = values.iter().copied().enumerate().filter(|(_, v)| v.is_finite()).collect();
     if pts.len() < 2 {
-        return "<div class=\"nochart\">not enough data</div>".into();
+        return format!("<div class=\"nochart\">{}</div>", esc(t("not enough data")));
     }
     let (w, h, pad) = (620.0f32, 96.0f32, 4.0f32);
     let lo = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
@@ -75,8 +76,8 @@ pub fn html(inc: &Incident) -> String {
     let mut s = String::new();
     let _ = write!(
         s,
-        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DMonitor crash report · {title}</title>
+        r#"<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{doc_title}</title>
 <style>
 :root{{--bg:#0A0D13;--card:#121721;--line:#222B3B;--text:#E6E9F0;--dim:#959EB2;--faint:#5E687C;--acc:#22D3EE;--crit:#F85A5A;--warn:#FBBF24;--info:#60A5FA}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif}}
@@ -100,7 +101,8 @@ td{{padding:6px 8px;border-bottom:1px solid #182030}}td.n{{text-align:right;whit
 footer{{color:var(--faint);font-size:12px;margin-top:26px;text-align:right}}
 @media(max-width:720px){{.charts{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">"#,
-        title = esc(&inc.title)
+        lang = if crate::i18n::get() == crate::i18n::Lang::Hu { "hu" } else { "en" },
+        doc_title = esc(&tr!("DMonitor crash report · {}", inc.title))
     );
     let _ = write!(
         s,
@@ -111,18 +113,25 @@ footer{{color:var(--faint);font-size:12px;margin-top:26px;text-align:right}}
         sev = sev_label(inc.severity),
         kind = esc(inc.kind.label()),
         time = local_time(inc.time_ms),
-        restart = if inc.after_restart { " · found after restart" } else { "" }
+        restart = if inc.after_restart { esc(t(" · found after restart")) } else { String::new() }
     );
-    let _ = write!(s, "<div class=\"card\"><h2>Summary</h2><div class=\"summary\">{}</div></div>", esc(&inc.summary));
+    let _ = write!(s, "<div class=\"card\"><h2>{}</h2><div class=\"summary\">{}</div></div>", esc(t("Summary")), esc(&inc.summary));
 
-    s.push_str("<div class=\"card\"><h2>Likely causes &amp; observations</h2>");
+    let _ = write!(s, "<div class=\"card\"><h2>{}</h2>", esc(t("Likely causes & observations")));
     for f in &inc.findings {
         let _ = write!(s, "<div class=\"f {}\"><b>{}</b><span>{}</span></div>", sev_class(f.severity), esc(&f.title), esc(&f.detail));
     }
     s.push_str("</div>");
 
     if !inc.events.is_empty() {
-        s.push_str("<div class=\"card\"><h2>Windows events</h2><table><tr><th>Time</th><th>Source</th><th>Details</th></tr>");
+        let _ = write!(
+            s,
+            "<div class=\"card\"><h2>{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th></tr>",
+            esc(t("Windows events")),
+            esc(t("Time")),
+            esc(t("Source")),
+            esc(t("Details"))
+        );
         for e in &inc.events {
             let _ = write!(s, "<tr><td class=\"n\">{}</td><td>{}</td><td>{}</td></tr>", local_time(e.time_ms), esc(&e.source), esc(&e.text));
         }
@@ -134,7 +143,18 @@ footer{{color:var(--faint);font-size:12px;margin-top:26px;text-align:right}}
             (Some(a), Some(b)) => format!(" ({} – {})", local_time(a), local_time(b)),
             _ => String::new(),
         };
-        let _ = write!(s, "<div class=\"card\"><h2>Final sensor readings{}</h2><table><tr><th>Device</th><th>Sensor</th><th>Last</th><th>Max · last 30 s</th><th>Max · 5 min</th><th>Avg · 5 min</th></tr>", esc(&window));
+        let _ = write!(
+            s,
+            "<div class=\"card\"><h2>{}{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr>",
+            esc(t("Final sensor readings")),
+            esc(&window),
+            esc(t("Device")),
+            esc(t("Sensor")),
+            esc(t("Last")),
+            esc(t("Max · last 30 s")),
+            esc(t("Max · 5 min")),
+            esc(t("Avg · 5 min"))
+        );
         let f = |v: Option<f32>, u: crate::model::Unit| v.map(|x| u.format(x as f64, false)).unwrap_or_else(|| "–".into());
         for k in &inc.stats {
             let _ = write!(
@@ -152,12 +172,17 @@ footer{{color:var(--faint);font-size:12px;margin-top:26px;text-align:right}}
     }
 
     if !inc.series.is_empty() {
-        s.push_str("<div class=\"card\"><h2>Last minutes before the event <span style=\"color:var(--crit);text-transform:none;letter-spacing:0\">┊ = event</span></h2><div class=\"charts\">");
+        let _ = write!(
+            s,
+            "<div class=\"card\"><h2>{} <span style=\"color:var(--crit);text-transform:none;letter-spacing:0\">{}</span></h2><div class=\"charts\">",
+            esc(t("Last minutes before the event")),
+            esc(t("┊ = event"))
+        );
         for se in &inc.series {
             let _ = write!(s, "<div class=\"ch\"><div class=\"t\">{}</div>{}</div>", esc(&se.label), chart(&se.values, color_for(se.kind), se.unit));
         }
         s.push_str("</div></div>");
     }
-    let _ = write!(s, "<footer>Generated by DMonitor {} · {}</footer></div></body></html>", env!("CARGO_PKG_VERSION"), local_time(inc.detected_ms));
+    let _ = write!(s, "<footer>{}</footer></div></body></html>", esc(&tr!("Generated by DMonitor {} · {}", env!("CARGO_PKG_VERSION"), local_time(inc.detected_ms))));
     s
 }

@@ -129,9 +129,9 @@ pub fn latest() -> Result<Option<Release>, String> {
         return Ok(None);
     }
     if status != 200 {
-        return Err(format!("GitHub answered HTTP {}", status));
+        return Err(tr!("GitHub answered HTTP {}", status));
     }
-    let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| format!("Unexpected answer from GitHub: {}", e))?;
+    let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| tr!("Unexpected answer from GitHub: {}", e))?;
     let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     let asset = v["assets"]
         .as_array()
@@ -154,9 +154,9 @@ fn old_path(exe: &std::path::Path) -> PathBuf {
 }
 
 fn download_and_swap(me: &Updater, rel: &Release) -> Result<(), String> {
-    let url = rel.asset_url.as_deref().ok_or("This release has no Windows .exe attached")?;
+    let url = rel.asset_url.as_deref().ok_or(crate::i18n::t("This release has no Windows .exe attached"))?;
     if !url.starts_with("https://github.com/") {
-        return Err("Unexpected download location".into());
+        return Err(crate::i18n::t("Unexpected download location").into());
     }
     let (status, data) = http_get(url, None, &mut |got, total| {
         let total = if total > 0 { total } else { rel.asset_size };
@@ -170,35 +170,35 @@ fn download_and_swap(me: &Updater, rel: &Release) -> Result<(), String> {
         }
     })?;
     if status != 200 {
-        return Err(format!("Download failed: HTTP {}", status));
+        return Err(tr!("Download failed: HTTP {}", status));
     }
     if rel.asset_size > 0 && data.len() as u64 != rel.asset_size {
-        return Err(format!("Download incomplete ({} of {} bytes)", data.len(), rel.asset_size));
+        return Err(tr!("Download incomplete ({} of {} bytes)", data.len(), rel.asset_size));
     }
     if data.len() < 1024 * 1024 || &data[..2] != b"MZ" {
-        return Err("The downloaded file is not a Windows program".into());
+        return Err(crate::i18n::t("The downloaded file is not a Windows program").into());
     }
     if let Some(want) = &rel.sha256 {
         let got = sha256_hex(&data)?;
         if &got != want {
-            return Err("Checksum mismatch: the download was corrupted or altered".into());
+            return Err(crate::i18n::t("Checksum mismatch: the download was corrupted or altered").into());
         }
     }
 
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let new = exe.with_extension("exe.new");
     let old = old_path(&exe);
-    std::fs::write(&new, &data).map_err(|e| format!("Cannot write next to {}: {}", exe.display(), e))?;
+    std::fs::write(&new, &data).map_err(|e| tr!("Cannot write next to {}: {}", exe.display(), e))?;
     let _ = std::fs::remove_file(&old);
     // A running exe cannot be overwritten, but it can be renamed.
     if let Err(e) = std::fs::rename(&exe, &old) {
         let _ = std::fs::remove_file(&new);
-        return Err(format!("Cannot replace {}: {}", exe.display(), e));
+        return Err(tr!("Cannot replace {}: {}", exe.display(), e));
     }
     if let Err(e) = std::fs::rename(&new, &exe) {
         let _ = std::fs::rename(&old, &exe);
         let _ = std::fs::remove_file(&new);
-        return Err(format!("Cannot install the new version: {}", e));
+        return Err(tr!("Cannot install the new version: {}", e));
     }
     Ok(())
 }
@@ -298,8 +298,8 @@ fn http_get(url: &str, headers: Option<&str>, progress: &mut dyn FnMut(u64, u64)
             let w: Vec<u16> = h.encode_utf16().collect();
             WinHttpAddRequestHeaders(req.0, &w, WINHTTP_ADDREQ_FLAG_ADD).map_err(|e| e.to_string())?;
         }
-        WinHttpSendRequest(req.0, None, None, 0, 0, 0).map_err(|e| format!("Cannot reach {}: {}", host, e.message()))?;
-        WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(|e| format!("No answer from {}: {}", host, e.message()))?;
+        WinHttpSendRequest(req.0, None, None, 0, 0, 0).map_err(|e| tr!("Cannot reach {}: {}", host, e.message()))?;
+        WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(|e| tr!("No answer from {}: {}", host, e.message()))?;
 
         let query_u32 = |flag: u32| -> Result<u32, String> {
             let mut v: u32 = 0;
@@ -308,13 +308,13 @@ fn http_get(url: &str, headers: Option<&str>, progress: &mut dyn FnMut(u64, u64)
                 .map(|_| v)
                 .map_err(|e| e.message())
         };
-        let status = query_u32(WINHTTP_QUERY_STATUS_CODE).map_err(|e| format!("Bad answer from {}: {}", host, e))? as u16;
+        let status = query_u32(WINHTTP_QUERY_STATUS_CODE).map_err(|e| tr!("Bad answer from {}: {}", host, e))? as u16;
         let total = query_u32(WINHTTP_QUERY_CONTENT_LENGTH).unwrap_or(0) as u64;
         let mut body = Vec::with_capacity(total.min(64 << 20) as usize);
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let mut read = 0u32;
-            WinHttpReadData(req.0, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read).map_err(|e| format!("Download interrupted: {}", e.message()))?;
+            WinHttpReadData(req.0, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read).map_err(|e| tr!("Download interrupted: {}", e.message()))?;
             if read == 0 {
                 break;
             }

@@ -64,7 +64,7 @@ unsafe impl Send for PawnIo {}
 
 impl PawnIo {
     fn open_with(module: &[u8]) -> Result<Self, String> {
-        let dir = install_dir().ok_or("PawnIO driver is not installed")?;
+        let dir = install_dir().ok_or(crate::i18n::t("PawnIO driver is not installed"))?;
         let dll = HSTRING::from(dir.join("PawnIOLib.dll").as_os_str());
         unsafe {
             let lib = LoadLibraryExW(&dll, None, LOAD_WITH_ALTERED_SEARCH_PATH).map_err(|e| format!("cannot load PawnIOLib.dll: {e}"))?;
@@ -76,7 +76,7 @@ impl PawnIo {
             let hr = open(&mut handle);
             if hr < 0 {
                 return Err(if hr as u32 == 0x8007_0005 {
-                    "access denied: DMonitor must run as administrator".into()
+                    crate::i18n::t("access denied: DMonitor must run as administrator").into()
                 } else {
                     format!("cannot open the PawnIO driver (0x{:08X})", hr as u32)
                 });

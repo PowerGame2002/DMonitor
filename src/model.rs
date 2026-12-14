@@ -38,37 +38,37 @@ impl SensorKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            SensorKind::Temperature => "Temperatures",
-            SensorKind::Fan => "Fans",
-            SensorKind::Voltage => "Voltages",
-            SensorKind::Power => "Powers",
-            SensorKind::Current => "Currents",
-            SensorKind::Clock => "Clocks",
-            SensorKind::Utilization => "Utilization",
-            SensorKind::Data => "Memory & Data",
-            SensorKind::Throughput => "Speed",
-            SensorKind::Counter => "Counters",
-            SensorKind::Capacity => "Capacities",
-            SensorKind::Level => "Levels",
-            SensorKind::Performance => "Performance",
+            SensorKind::Temperature => crate::i18n::t("Temperatures"),
+            SensorKind::Fan => crate::i18n::t("Fans"),
+            SensorKind::Voltage => crate::i18n::t("Voltages"),
+            SensorKind::Power => crate::i18n::t("Powers"),
+            SensorKind::Current => crate::i18n::t("Currents"),
+            SensorKind::Clock => crate::i18n::t("Clocks"),
+            SensorKind::Utilization => crate::i18n::t("Utilization"),
+            SensorKind::Data => crate::i18n::t("Memory & Data"),
+            SensorKind::Throughput => crate::i18n::t("Speed"),
+            SensorKind::Counter => crate::i18n::t("Counters"),
+            SensorKind::Capacity => crate::i18n::t("Capacities"),
+            SensorKind::Level => crate::i18n::t("Levels"),
+            SensorKind::Performance => crate::i18n::t("Performance"),
         }
     }
 
     pub fn short(self) -> &'static str {
         match self {
-            SensorKind::Temperature => "Temps",
-            SensorKind::Fan => "Fans",
-            SensorKind::Voltage => "Volts",
-            SensorKind::Power => "Power",
-            SensorKind::Current => "Current",
-            SensorKind::Clock => "Clocks",
-            SensorKind::Utilization => "Load",
-            SensorKind::Data => "Data",
-            SensorKind::Throughput => "Speed",
-            SensorKind::Counter => "Counters",
-            SensorKind::Capacity => "Capacity",
-            SensorKind::Level => "Levels",
-            SensorKind::Performance => "Limits",
+            SensorKind::Temperature => crate::i18n::t("Temps"),
+            SensorKind::Fan => crate::i18n::t("Fans"),
+            SensorKind::Voltage => crate::i18n::t("Volts"),
+            SensorKind::Power => crate::i18n::t("Power"),
+            SensorKind::Current => crate::i18n::t("Current"),
+            SensorKind::Clock => crate::i18n::t("Clocks"),
+            SensorKind::Utilization => crate::i18n::t("Load"),
+            SensorKind::Data => crate::i18n::t("Data"),
+            SensorKind::Throughput => crate::i18n::t("Speed"),
+            SensorKind::Counter => crate::i18n::t("Counters"),
+            SensorKind::Capacity => crate::i18n::t("Capacity"),
+            SensorKind::Level => crate::i18n::t("Levels"),
+            SensorKind::Performance => crate::i18n::t("Limits"),
         }
     }
 }
@@ -97,13 +97,13 @@ impl HardwareKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            HardwareKind::Mainboard => "Mainboard",
-            HardwareKind::Cpu => "Processor",
-            HardwareKind::Memory => "Memory",
-            HardwareKind::Gpu => "Graphics",
-            HardwareKind::Storage => "Storage",
-            HardwareKind::Battery => "Battery",
-            HardwareKind::Network => "Network",
+            HardwareKind::Mainboard => crate::i18n::t("Mainboard"),
+            HardwareKind::Cpu => crate::i18n::t("Processor"),
+            HardwareKind::Memory => crate::i18n::t("Memory"),
+            HardwareKind::Gpu => crate::i18n::t("Graphics"),
+            HardwareKind::Storage => crate::i18n::t("Storage"),
+            HardwareKind::Battery => crate::i18n::t("Battery"),
+            HardwareKind::Network => crate::i18n::t("Network"),
         }
     }
 }
@@ -157,7 +157,7 @@ impl Unit {
             Unit::Mbps => "Mbps",
             Unit::KIops => "KIOPS",
             Unit::Ms => "ms",
-            Unit::Hours => "hrs",
+            Unit::Hours => crate::i18n::t("hrs"),
             Unit::Minutes => "min",
             Unit::Count => "",
             Unit::MWh => "mWh",
@@ -193,7 +193,7 @@ impl Unit {
             Unit::Mbps => format!("{:.2} Mbps", d),
             Unit::KIops => format!("{:.2} KIOPS", d),
             Unit::Ms => format!("{:.2} ms", d),
-            Unit::Hours => format!("{:.0} hrs", d),
+            Unit::Hours => format!("{:.0} {}", d, crate::i18n::t("hrs")),
             Unit::Minutes => format!("{:.0} min", d),
             Unit::Count => format!("{:.0}", d),
             Unit::MWh => format!("{:.0} mWh", d),
@@ -201,9 +201,9 @@ impl Unit {
             Unit::Lanes => format!("x{:.0}", d),
             Unit::Flag => {
                 if d >= 0.5 {
-                    "Yes".to_string()
+                    crate::i18n::t("Yes").to_string()
                 } else {
-                    "No".to_string()
+                    crate::i18n::t("No").to_string()
                 }
             }
             Unit::PState => format!("P{:.0}", d),

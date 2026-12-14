@@ -68,7 +68,7 @@ pub struct Monitor {
 impl Monitor {
     pub fn start(ctx: eframe::egui::Context, interval: Duration, nvml: bool, crash: CrashOptions) -> Self {
         let shared = Arc::new(Mutex::new(Arc::new(Snapshot::empty())));
-        let crash_shared = Arc::new(Mutex::new(CrashShared { status: "Crash watch is starting…".into(), ..Default::default() }));
+        let crash_shared = Arc::new(Mutex::new(CrashShared { status: crate::i18n::t("Crash watch is starting…").into(), ..Default::default() }));
         let (tx, rx) = channel();
         let s2 = shared.clone();
         let c2 = crash_shared.clone();
