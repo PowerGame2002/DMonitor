@@ -4,36 +4,36 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SensorKind {
+    Voltage,
     Temperature,
     Fan,
-    Voltage,
     Power,
     Current,
+    Counter,
     Clock,
     Utilization,
     Data,
+    Performance,
     Throughput,
-    Counter,
     Capacity,
     Level,
-    Performance,
 }
 
 impl SensorKind {
     pub const ALL: [SensorKind; 13] = [
+        SensorKind::Voltage,
         SensorKind::Temperature,
         SensorKind::Fan,
-        SensorKind::Voltage,
         SensorKind::Power,
         SensorKind::Current,
+        SensorKind::Counter,
         SensorKind::Clock,
         SensorKind::Utilization,
         SensorKind::Data,
+        SensorKind::Performance,
         SensorKind::Throughput,
-        SensorKind::Counter,
         SensorKind::Capacity,
         SensorKind::Level,
-        SensorKind::Performance,
     ];
 
     pub fn label(self) -> &'static str {

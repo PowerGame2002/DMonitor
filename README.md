@@ -49,20 +49,23 @@ Rendszerösszeomlás után az ablak magától megnyílik; élő eseménynél ér
 | Eszköz | Forrás | Adatok |
 |---|---|---|
 | CPU | PDH *Processor Information*, *Energy Meter* (Intel RAPL), topológia API | Effektív órajel magonként (P/E mag felismerés), terhelés szálanként, Package / IA Cores / GT / DRAM fogyasztás |
+| CPU (PawnIO, admin) | [PawnIO](https://pawnio.eu) driver + beépített `IntelMSR` modul, **csak olvasás** | **Magonkénti hőfok** (Cores (Max) + Core #n), **Package**, **VID** magonként, **PL1 / PL2 / PL4** |
 | Alaplap | ACPI hőzónák (PDH), **ASUS ATK ACPI** (`\\.\ATKACPI`) | `\_TZ.*` hőfokok; ASUS gépeken CPU / PCH / GPU hőfok és ventilátor-RPM |
 | GPU (bármely gyártó) | DXGI + PDH *GPU Engine* / *GPU Adapter Memory* | 3D / Copy / Video / Compute terhelés, dedikált és megosztott memória |
-| NVIDIA GPU | NVML (`nvml.dll`) + NVAPI (`nvapi64.dll`) | Hőfok, **Hot Spot**, Memory Junction / Board (ha a kártya támogatja), fogyasztás + limit, órajelek, terhelés, NVENC/NVDEC, VRAM, PCIe sebesség/sávszélesség, fojtási okok, P-state |
+| NVIDIA GPU | NVML (`nvml.dll`) + NVAPI (`nvapi64.dll`) | HWMonitor-féle nevekkel: **GPU feszültség**, GPU / **Hot Spot** (+ Memory Junction / Board, ha van), GPU teljesítmény + Power Limit, Graphics / Memory / Video órajel, GPU / Memory / **Frame Buffer** / **Video Engine** / **Bus Interface** / 3D / Copy terhelés, Dedicated / Shared Memory, PCIe, Power / Temperature / Utilization Limit, P-state |
 | NVMe SSD | `IOCTL_STORAGE_QUERY_PROPERTY` (NVMe SMART log) | Hőfokok, állapot %, tartalék, bekapcsolt órák, ciklusok, nem biztonságos leállások, média hibák, olvasott/írt TB |
 | Lemezek | PDH *PhysicalDisk*, `GetDiskFreeSpaceEx` | Foglaltság, aktivitás, olvasás/írás MB/s, IOPS, késleltetés |
 | Akkumulátor | Battery IOCTL (`starship-battery`) | Feszültség, töltés/merítés W, tervezett / teljes / aktuális kapacitás, kopás, töltöttség, ciklusszám |
 | Memória | `GlobalMemoryStatusEx` | Fizikai és virtuális (commit) használat |
 | Hálózat | PDH *Network Adapter / Interface* | Le/fel sebesség, munkamenet-forgalom (virtuális adapterek csak forgalom után) |
 
-Admin jog **nem kell**: ezen a gépen (ASUS GU603HR) minden fenti adat normál felhasználóként is olvasható.
+**Rendszergazda mód:** a DMonitor alapból rendszergazdaként indul (UAC kérdés, mint a HWMonitornál), mert a magonkénti CPU adatokhoz kell. Ha a UAC-ot elutasítod, admin nélkül fut tovább. A PawnIO-n kívül minden adat így is olvasható. Kikapcsolás: Beállítások → *Hardware access* → „Always start as administrator”, vagy a `--no-elevate` kapcsoló.
+
+**PawnIO:** ingyenes, aláírt, nyílt forrású driver. Ha nincs telepítve, a Beállítások → *Hardware access* részben egy gombbal feltelepíthető (`winget install namazso.PawnIO`). Az állapotsor jelzi, ha a magonkénti hőfokok ki vannak kapcsolva. A DMonitor a hivatalos `IntelMSR.bin` modult tartalmazza ([PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, LGPL-2.1, licenc: `assets/pawnio/COPYING`), és csak olvasható regisztereket kérdez le.
 
 ### Korlátok
 
-A HWMonitor saját kernel drivert használ, ezért lát olyat, amit driver nélkül nem lehet kiolvasni: **magonkénti CPU hőfok, VID feszültség, SuperIO feszültségek/ventilátorok asztali alaplapokon, a GPU feszültség/áram ágai**. Laptopon ezek egy részét pótolja az EC (ASUS ATK: CPU, PCH, GPU hőfok, ventilátorok) és az ACPI. A magonkénti CPU hőfokhoz a [PawnIO](https://pawnio.eu) driver támogatása a következő lépés. SATA SMART attribútumok egyelőre nincsenek (csak NVMe), AMD/Intel dGPU hőfok sincs (csak terhelés és memória).
+Még hiányzik a HWMonitorhoz képest: SuperIO feszültségek/ventilátorok asztali alaplapokon, a GPU tápágai (Core Power Supply / Frame Buffer / 8-PIN feszültség-áram), a GPU Crossbar / System Domain órajelei, az IccMax, valamint AMD processzoron a magonkénti hőfok (ahhoz másik PawnIO modul kell). SATA SMART attribútumok egyelőre nincsenek (csak NVMe), AMD/Intel dGPU hőfok sincs (csak terhelés és memória).
 
 ## Build és futtatás
 
@@ -71,7 +74,8 @@ cargo build --release
 .\target\release\dmonitor.exe
 ```
 
-* `dmonitor.exe --dump`: minden szenzor kiírása a konzolra, provider-időzítésekkel
+* `dmonitor.exe --dump` / `--dump-file <fájl>`: minden szenzor kiírása (konzolra vagy fájlba), PawnIO-állapottal és provider-időzítésekkel
+* `dmonitor.exe --no-elevate`: indulás rendszergazda kérés nélkül
 * `dmonitor.exe --export-logo <mappa>`: a logó PNG-k és `.ico` exportja
 * `dmonitor.exe --crash-analyze-days <n>`: az utolsó n nap legutóbbi váratlan leállásáról / kékhaláláról jelentés készül a valódi eseménynaplóból (szenzoradat nélkül)
 
@@ -91,7 +95,7 @@ src/
   crash/           Crash Watch: recorder.rs (fekete doboz), events.rs (eseménynapló), analysis.rs (okok), report.rs (HTML), mod.rs (figyelő, session, panic hook)
   crash_view.rs    Crash Watch ablak
   logo.rs          procedurális logó (az app ikon és az exe .ico is ebből készül, build.rs)
-  providers/       cpu, system (ACPI + ASUS ATK), memory, gpu (DXGI/PDH/NVML), storage (NVMe SMART), battery, network, pdh, win
+  providers/       cpu (+ PawnIO MSR), system (ACPI + ASUS ATK), memory, gpu (DXGI/PDH/NVML/NVAPI), nvapi, pawnio, storage (NVMe SMART), battery, network, pdh, win
 ```
 
 Renderer: eframe/egui **glow (OpenGL)**. A wgpu-t is kipróbáltam, de DX12-vel ~380 MB memóriát használt, mert mindkét GPU-n létrehoz egy próbaeszközt. OpenGL-lel kb. 170 MB NVML nélkül, és az exe 10,5 MB.

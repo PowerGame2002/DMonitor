@@ -292,6 +292,8 @@ pub struct Config {
     pub crash_watch_apps: bool,
     pub crash_auto_open: bool,
     pub crash_keep: usize,
+    /// Relaunch elevated at start (needed for PawnIO per-core CPU sensors).
+    pub run_as_admin: bool,
 }
 
 impl Default for Config {
@@ -319,6 +321,7 @@ impl Default for Config {
             crash_watch_apps: true,
             crash_auto_open: true,
             crash_keep: 30,
+            run_as_admin: true,
         }
     }
 }

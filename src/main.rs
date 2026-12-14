@@ -12,13 +12,20 @@ mod theme;
 
 use eframe::egui;
 
-/// `dmonitor --dump` prints every sensor once (handy for bug reports / scripting).
-fn dump() {
-    #[cfg(windows)]
+fn attach_console() {
+    use windows::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
+    // Release builds use the GUI subsystem; attach to the parent console unless output is redirected.
     unsafe {
-        // Release builds use the GUI subsystem; attach to the parent console for output.
-        windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS).ok();
+        let redirected = GetStdHandle(STD_OUTPUT_HANDLE).map(|h| !h.is_invalid() && !h.0.is_null()).unwrap_or(false);
+        if !redirected {
+            AttachConsole(ATTACH_PARENT_PROCESS).ok();
+        }
     }
+}
+
+/// `dmonitor --dump [--dump-file <path>]` lists every sensor once (bug reports / scripting).
+fn dump(file: Option<std::path::PathBuf>) {
+    use std::fmt::Write as _;
     let opts = providers::ProviderOptions { nvml: true };
     let mut ps = providers::create_all(&opts);
     let mut list = Vec::new();
@@ -35,23 +42,35 @@ fn dump() {
         let names: Vec<String> = list[before..].iter().map(|h| h.kind.label().to_string()).collect();
         timings.push(format!("{:>7.1} ms  {}", t.elapsed().as_secs_f64() * 1000.0, names.join(", ")));
     }
+    let mut out = String::new();
     for hw in providers::merge(list) {
-        println!("{}  [{}]", hw.name, hw.kind.label());
+        let _ = writeln!(out, "{}  [{}]", hw.name, hw.kind.label());
         for g in &hw.groups {
-            println!("  {}", g.kind.label());
+            let _ = writeln!(out, "  {}", g.kind.label());
             for s in &g.sensors {
                 let v = s.value.map(|v| s.unit.format(v, false)).unwrap_or_else(|| "-".into());
-                println!("    {:<34} {}", s.name, v);
+                let _ = writeln!(out, "    {:<34} {}", s.name, v);
                 for c in &s.children {
                     let v = c.value.map(|v| c.unit.format(v, false)).unwrap_or_else(|| "-".into());
-                    println!("      {:<32} {}", c.name, v);
+                    let _ = writeln!(out, "      {:<32} {}", c.name, v);
                 }
             }
         }
     }
-    println!("\nProvider timings:");
+    let _ = writeln!(out, "\nAdministrator: {}", providers::win::is_elevated());
+    let _ = writeln!(out, "PawnIO: {}", providers::pawnio::status());
+    let _ = writeln!(out, "\nProvider timings:");
     for t in timings {
-        println!("  {}", t);
+        let _ = writeln!(out, "  {}", t);
+    }
+    match file {
+        Some(p) => {
+            let _ = std::fs::write(p, out);
+        }
+        None => {
+            attach_console();
+            print!("{}", out);
+        }
     }
 }
 
@@ -68,14 +87,13 @@ fn export_logo(dir: &std::path::Path) {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--dump") {
-        dump();
+    if args.iter().any(|a| a == "--dump" || a == "--dump-file") {
+        let file = args.iter().position(|a| a == "--dump-file").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+        dump(file);
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--crash-analyze-days") {
-        unsafe {
-            windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS).ok();
-        }
+        attach_console();
         let days = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(30);
         match crash::analyze_history(days) {
             Some(p) => println!("Report: {}", p.display()),
@@ -87,6 +105,16 @@ fn main() -> eframe::Result {
         let dir = args.get(i + 1).map(std::path::PathBuf::from).unwrap_or_else(|| "assets".into());
         export_logo(&dir);
         return Ok(());
+    }
+
+    // Start elevated by default (like HWMonitor): per-core CPU sensors need administrator rights.
+    // If the UAC prompt is declined, DMonitor simply continues without them.
+    if !args.iter().any(|a| a == "--no-elevate") && !providers::win::is_elevated() && config::Config::load().run_as_admin {
+        let mut pass: Vec<String> = args.iter().skip(1).cloned().collect();
+        pass.push("--no-elevate".into()); // never loop
+        if providers::win::restart_elevated_with(&pass) {
+            return Ok(());
+        }
     }
 
     crash::install_hooks();

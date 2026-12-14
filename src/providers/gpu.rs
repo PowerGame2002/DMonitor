@@ -158,67 +158,90 @@ impl GpuProvider {
     fn add_nvml(&self, hw: &mut Hardware, idx: u32, bus: Option<u32>) -> (bool, bool) {
         let Some(nvml) = self.nvml.as_ref() else { return (false, false) };
         let Ok(d) = nvml.device_by_index(idx) else { return (false, false) };
+        let api = self.nvapi.as_ref();
+        let nv = api.and_then(|a| a.gpus.iter().find(|g| Some(g.bus) == bus).or(if a.gpus.len() == 1 { a.gpus.first() } else { None }));
         let mut has_util = false;
         let mut has_mem = false;
+
+        // Voltages
+        if let (Some(a), Some(g)) = (api, nv) {
+            if let Some(v) = a.core_voltage(g) {
+                hw.add(SensorKind::Voltage, "gpu", "GPU", Unit::Volt, Some(v));
+            }
+        }
+
+        // Temperatures
         if let Ok(t) = d.temperature(TemperatureSensor::Gpu) {
             hw.add(SensorKind::Temperature, "gpu", "GPU", Unit::Celsius, Some(t as f64));
         }
-        // Extra temperatures from NVAPI (Hot Spot, Memory Junction, board…).
-        if let Some(api) = self.nvapi.as_ref() {
-            let g = api.gpus.iter().find(|g| Some(g.bus) == bus).or(if api.gpus.len() == 1 { api.gpus.first() } else { None });
-            if let Some(g) = g {
-                let t = api.temps(g);
-                for (key, name, v) in [
-                    ("hotspot", "Hot Spot", t.hot_spot),
-                    ("memjunction", "Memory Junction", t.memory_junction),
-                    ("memory", "Memory", t.memory),
-                    ("board", "Board", t.board),
-                    ("psu", "Power Supply", t.power_supply),
-                ] {
-                    if let Some(v) = v {
-                        hw.add(SensorKind::Temperature, key, name, Unit::Celsius, Some(v));
-                    }
+        if let (Some(a), Some(g)) = (api, nv) {
+            let t = a.temps(g);
+            for (key, name, v) in [
+                ("hotspot", "Hot Spot", t.hot_spot),
+                ("memjunction", "Memory Junction", t.memory_junction),
+                ("memory", "Memory", t.memory),
+                ("board", "Board", t.board),
+                ("psu", "Power Supply", t.power_supply),
+            ] {
+                if let Some(v) = v {
+                    hw.add(SensorKind::Temperature, key, name, Unit::Celsius, Some(v));
                 }
             }
         }
+
+        // Powers
         if let Ok(p) = d.power_usage() {
             hw.add(SensorKind::Power, "gpu", "GPU", Unit::Watt, Some(p as f64 / 1000.0));
         }
         if let Ok(p) = d.enforced_power_limit() {
             hw.add(SensorKind::Power, "limit", "Power Limit", Unit::Watt, Some(p as f64 / 1000.0));
         }
-        for (clk, key, name) in [
-            (Clock::Graphics, "graphics", "Graphics"),
-            (Clock::Memory, "memory", "Memory"),
-            (Clock::SM, "sm", "SM"),
-            (Clock::Video, "video", "Video"),
-        ] {
+
+        // Clocks (HWMonitor: Graphics, Memory, Video)
+        for (clk, key, name) in [(Clock::Graphics, "graphics", "Graphics"), (Clock::Memory, "memory", "Memory"), (Clock::Video, "video", "Video")] {
             if let Ok(v) = d.clock_info(clk) {
                 hw.add(SensorKind::Clock, key, name, Unit::MHz, Some(v as f64));
             }
         }
-        if let Ok(u) = d.utilization_rates() {
-            hw.add(SensorKind::Utilization, "gpu", "GPU", Unit::Percent, Some(u.gpu as f64));
-            hw.add(SensorKind::Utilization, "memctl", "Memory Controller", Unit::Percent, Some(u.memory as f64));
+
+        // Utilization (HWMonitor: GPU, Memory, Frame Buffer, Video Engine, Bus Interface, …)
+        let loads = match (api, nv) {
+            (Some(a), Some(g)) => a.loads(g),
+            _ => Default::default(),
+        };
+        let rates = d.utilization_rates().ok();
+        if let Some(v) = loads.gpu.or(rates.as_ref().map(|u| u.gpu as f64)) {
+            hw.add(SensorKind::Utilization, "gpu", "GPU", Unit::Percent, Some(v));
             has_util = true;
-        }
-        if let Ok(e) = d.encoder_utilization() {
-            hw.add(SensorKind::Utilization, "nvenc", "NVENC", Unit::Percent, Some(e.utilization as f64));
-        }
-        if let Ok(e) = d.decoder_utilization() {
-            hw.add(SensorKind::Utilization, "nvdec", "NVDEC", Unit::Percent, Some(e.utilization as f64));
         }
         if let Ok(m) = d.memory_info() {
             if m.total > 0 {
-                hw.add(SensorKind::Utilization, "vram", "VRAM Usage", Unit::Percent, Some(m.used as f64 / m.total as f64 * 100.0));
-                hw.add(SensorKind::Data, "vram_used", "VRAM Used", Unit::MegaByte, Some(m.used as f64 / 1048576.0));
-                hw.add(SensorKind::Data, "vram_total", "VRAM Total", Unit::MegaByte, Some(m.total as f64 / 1048576.0));
+                hw.add(SensorKind::Utilization, "vram", "Memory", Unit::Percent, Some(m.used as f64 / m.total as f64 * 100.0));
                 has_mem = true;
             }
         }
-        if let Ok(f) = d.fan_speed(0) {
-            hw.add(SensorKind::Fan, "fan0", "GPU Fan", Unit::Percent, Some(f as f64));
+        if let Some(v) = loads.frame_buffer.or(rates.as_ref().map(|u| u.memory as f64)) {
+            hw.add(SensorKind::Utilization, "memctl", "Frame Buffer", Unit::Percent, Some(v));
         }
+        let nv_video = match (d.encoder_utilization(), d.decoder_utilization()) {
+            (Ok(e), Ok(dd)) => Some(e.utilization.max(dd.utilization) as f64),
+            (Ok(e), _) => Some(e.utilization as f64),
+            (_, Ok(dd)) => Some(dd.utilization as f64),
+            _ => None,
+        };
+        if let Some(v) = loads.video_engine.or(nv_video) {
+            hw.add(SensorKind::Utilization, "video", "Video Engine", Unit::Percent, Some(v));
+        }
+        if let Some(v) = loads.bus_interface {
+            hw.add(SensorKind::Utilization, "bus", "Bus Interface", Unit::Percent, Some(v));
+        }
+
+        // Fans
+        if let Ok(f) = d.fan_speed(0) {
+            hw.add(SensorKind::Fan, "fan0", "GPU", Unit::Percent, Some(f as f64));
+        }
+
+        // Speed
         if let Ok(v) = d.pcie_throughput(PcieUtilCounter::Receive) {
             hw.add(SensorKind::Throughput, "pcie_rx", "PCIe Read Throughput", Unit::MBps, Some(v as f64 / 1000.0));
         }
@@ -242,13 +265,15 @@ impl GpuProvider {
         if let Ok(w) = d.current_pcie_link_width() {
             hw.add(SensorKind::Throughput, "pcie_width", "PCIe Link Width", Unit::Lanes, Some(w as f64));
         }
+
+        // Performance limits (HWMonitor names)
         if let Ok(r) = d.current_throttle_reasons() {
             let flag = |b: bool| Some(if b { 1.0 } else { 0.0 });
             hw.add(SensorKind::Performance, "pwr", "Power Limit", Unit::Flag, flag(r.contains(ThrottleReasons::SW_POWER_CAP)));
             hw.add(
                 SensorKind::Performance,
                 "thermal",
-                "Thermal Limit",
+                "Temperature Limit",
                 Unit::Flag,
                 flag(r.intersects(ThrottleReasons::SW_THERMAL_SLOWDOWN | ThrottleReasons::HW_THERMAL_SLOWDOWN)),
             );
@@ -259,13 +284,15 @@ impl GpuProvider {
                 Unit::Flag,
                 flag(r.intersects(ThrottleReasons::HW_SLOWDOWN | ThrottleReasons::HW_POWER_BRAKE_SLOWDOWN)),
             );
-            hw.add(SensorKind::Performance, "idle", "Idle", Unit::Flag, flag(r.contains(ThrottleReasons::GPU_IDLE)));
+            hw.add(SensorKind::Performance, "idle", "Utilization Limit", Unit::Flag, flag(r.contains(ThrottleReasons::GPU_IDLE)));
         }
         if let Ok(p) = d.performance_state() {
             if let Some(n) = pstate_num(p) {
                 hw.add(SensorKind::Performance, "pstate", "Performance State", Unit::PState, Some(n));
             }
         }
+
+        // Counters
         if let Ok(c) = d.pcie_replay_counter() {
             hw.add(SensorKind::Counter, "replay", "PCIe Replay Counter", Unit::Count, Some(c as f64));
         }
@@ -336,21 +363,28 @@ impl Provider for GpuProvider {
                 if !nv_util {
                     hw.add(SensorKind::Utilization, "gpu", "GPU", Unit::Percent, Some(overall));
                 }
-                let order = ["3D", "Graphics", "Compute", "CUDA", "Copy", "Video Decode", "Video Encode", "Video Processing"];
+                if !nv_mem && a.dedicated_total > 256 * 1048576 {
+                    if let Some(&d) = dedicated.get(&a.luid) {
+                        hw.add(SensorKind::Utilization, "vram", "Memory", Unit::Percent, Some(d / a.dedicated_total as f64 * 100.0));
+                    }
+                }
+                let order = ["3D", "Copy", "Compute", "Graphics", "CUDA", "Video Decode", "Video Encode", "Video Processing"];
                 by_type.sort_by_key(|(l, _)| order.iter().position(|o| o == l).unwrap_or(99));
                 for (label, v) in by_type {
+                    // NVIDIA already reports its video engine through NVML/NVAPI ("Video Engine").
+                    if nv_util && label.starts_with("Video") {
+                        continue;
+                    }
                     let key = format!("eng_{}", label.replace(' ', "").to_lowercase());
                     hw.add(SensorKind::Utilization, &key, label, Unit::Percent, Some(v));
                 }
             }
+            // HWMonitor lists the memory amounts under Utilization too.
             if let Some(&d) = dedicated.get(&a.luid) {
-                if !nv_mem && a.dedicated_total > 0 {
-                    hw.add(SensorKind::Utilization, "vram", "VRAM Usage", Unit::Percent, Some(d / a.dedicated_total as f64 * 100.0));
-                }
-                hw.add(SensorKind::Data, "dedicated", "Dedicated Memory", Unit::MegaByte, Some(d / 1048576.0));
+                hw.add(SensorKind::Utilization, "dedicated", "Dedicated Memory", Unit::MegaByte, Some(d / 1048576.0));
             }
             if let Some(&s) = shared.get(&a.luid) {
-                hw.add(SensorKind::Data, "shared", "Shared Memory", Unit::MegaByte, Some(s / 1048576.0));
+                hw.add(SensorKind::Utilization, "shared", "Shared Memory", Unit::MegaByte, Some(s / 1048576.0));
             }
             out.push(hw);
         }

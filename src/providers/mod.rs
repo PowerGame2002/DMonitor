@@ -7,6 +7,7 @@ pub mod gpu;
 pub mod memory;
 pub mod network;
 pub mod nvapi;
+pub mod pawnio;
 pub mod pdh;
 pub mod storage;
 pub mod system;

@@ -193,8 +193,15 @@ impl Provider for SystemProvider {
                 let v = atk.device_get(id).and_then(|raw| atk_value(raw, kind));
                 match kind {
                     AtkKind::Temp if key == "atk_cpu" => {
-                        cpu.add(SensorKind::Temperature, key, "CPU Package (EC)", Unit::Celsius, v);
+                        // With PawnIO the CPU device shows real per-core / package readings instead.
+                        if !super::pawnio::msr_active() {
+                            cpu.add(SensorKind::Temperature, key, "CPU Package (EC)", Unit::Celsius, v);
+                        }
                         hw.add(SensorKind::Temperature, key, name, Unit::Celsius, v);
+                    }
+                    AtkKind::Temp if key == "atk_pch" => {
+                        let label = if super::pawnio::is_intel_cpu() { "Intel PCH" } else { "PCH" };
+                        hw.add(SensorKind::Temperature, key, label, Unit::Celsius, v);
                     }
                     AtkKind::Temp => {
                         hw.add(SensorKind::Temperature, key, name, Unit::Celsius, v);

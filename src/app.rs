@@ -441,6 +441,10 @@ impl DMonitorApp {
         if s.kind == SensorKind::Performance && s.id.ends_with("/idle") {
             return TEXT_DIM;
         }
+        // Only percentages get load colouring (memory amounts live in Utilization too).
+        if s.kind == SensorKind::Utilization && s.unit != Unit::Percent {
+            return TEXT;
+        }
         value_color(s.kind, v, self.cfg.warn_temp, self.cfg.hot_temp)
     }
 
@@ -1874,6 +1878,8 @@ impl DMonitorApp {
             self.cfg.hot_temp,
             self.cfg.always_on_top,
         );
+        self.hardware_access_ui(ui);
+
         section(ui, "Sampling");
         ui.horizontal(|ui| {
             ui.label("Refresh every");
@@ -2017,6 +2023,47 @@ impl DMonitorApp {
         }
     }
 
+    fn hardware_access_ui(&mut self, ui: &mut Ui) {
+        use crate::providers::pawnio;
+        section(ui, "Hardware access");
+        let ok = |b: bool| if b { (ph::CHECK_CIRCLE, OK) } else { (ph::WARNING, WARN) };
+        let (i, c) = ok(self.elevated);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(i).color(c));
+            ui.label(if self.elevated { "Running as administrator" } else { "Not running as administrator" });
+            if !self.elevated && ui.button(format!("{}  Restart as administrator", ph::SHIELD)).clicked() && win::restart_elevated() {
+                self.cfg.save();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        });
+        let before = self.cfg.run_as_admin;
+        ui.checkbox(&mut self.cfg.run_as_admin, "Always start as administrator (recommended)");
+        if before != self.cfg.run_as_admin {
+            self.mark_dirty();
+        }
+        let installed = pawnio::installed();
+        let active = pawnio::msr_active();
+        let (i, c) = ok(active);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(i).color(c));
+            ui.add(egui::Label::new(RichText::new(pawnio::status()).size(12.5)).wrap());
+        });
+        if !installed {
+            ui.label(
+                RichText::new("PawnIO is a signed, open-source driver (pawnio.eu). DMonitor uses it read-only for per-core CPU temperatures, VID and power limits.")
+                    .size(11.5)
+                    .color(TEXT_FAINT),
+            );
+            if ui.button(format!("{}  Install PawnIO driver (winget)…", ph::DOWNLOAD_SIMPLE)).clicked() {
+                if pawnio::launch_installer() {
+                    self.toast("PawnIO setup opened in a console window. Restart DMonitor when it has finished.", None, false);
+                } else {
+                    self.toast("Could not start winget", None, true);
+                }
+            }
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut Ui) {
         let snap = self.snap.clone();
         ui.horizontal(|ui| {
@@ -2039,6 +2086,14 @@ impl DMonitorApp {
                 if r.clicked() && win::restart_elevated() {
                     self.cfg.save();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            if !crate::providers::pawnio::msr_active() && crate::providers::pawnio::is_intel_cpu() {
+                let r = ui
+                    .add(egui::Label::new(RichText::new(format!("{} Per-core temps off", ph::THERMOMETER_HOT)).size(12.0).color(WARN)).sense(Sense::click()))
+                    .on_hover_text(format!("{}\nClick for details (Settings → Hardware access)", crate::providers::pawnio::status()));
+                if r.clicked() {
+                    self.show_settings = true;
                 }
             }
             match &snap.logging {
