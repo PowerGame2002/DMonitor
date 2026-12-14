@@ -90,3 +90,14 @@ pub fn reveal_in_explorer(path: &std::path::Path) {
     };
     let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
 }
+
+/// Open a file with its default application (e.g. an HTML report in the browser).
+pub fn open_path(path: &std::path::Path) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let file = HSTRING::from(path.as_os_str());
+    let verb = HSTRING::from("open");
+    unsafe {
+        ShellExecuteW(None, &verb, &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}

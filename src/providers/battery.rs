@@ -2,7 +2,7 @@
 
 use super::Provider;
 use crate::model::*;
-use starship_battery::units::{electric_potential::volt, energy::watt_hour, power::watt, ratio::percent, time::minute};
+use starship_battery::units::{electric_potential::volt, energy::watt_hour, power::watt, ratio::percent, thermodynamic_temperature::degree_celsius, time::minute};
 use starship_battery::{Manager, State};
 
 pub struct BatteryProvider {
@@ -37,6 +37,12 @@ impl Provider for BatteryProvider {
             let state = b.state();
             hw.tooltip = Some(format!("State: {:?}  ·  {:?}", state, b.technology()));
             hw.add(SensorKind::Voltage, "voltage", "Current Voltage", Unit::Volt, Some(b.voltage().get::<volt>() as f64));
+            if let Some(t) = b.temperature() {
+                let c = t.get::<degree_celsius>() as f64;
+                if c > -20.0 && c < 100.0 {
+                    hw.add(SensorKind::Temperature, "temp", "Battery", Unit::Celsius, Some(c));
+                }
+            }
             let rate = b.energy_rate().get::<watt>() as f64;
             let (key, label, signed) = match state {
                 State::Discharging => ("rate", "Discharge Rate", rate),

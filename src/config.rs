@@ -288,6 +288,10 @@ pub struct Config {
     pub log_dir: Option<PathBuf>,
     pub warn_temp: f64,
     pub hot_temp: f64,
+    pub crash_watch: bool,
+    pub crash_watch_apps: bool,
+    pub crash_auto_open: bool,
+    pub crash_keep: usize,
 }
 
 impl Default for Config {
@@ -311,6 +315,10 @@ impl Default for Config {
             log_dir: None,
             warn_temp: 75.0,
             hot_temp: 90.0,
+            crash_watch: true,
+            crash_watch_apps: true,
+            crash_auto_open: true,
+            crash_keep: 30,
         }
     }
 }

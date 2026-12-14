@@ -82,6 +82,7 @@ enum AtkKind {
 
 const ATK_SENSORS: &[(u32, &str, &str, AtkKind)] = &[
     (0x0012_0094, "atk_cpu", "CPU", AtkKind::Temp),
+    (0x0012_0093, "atk_pch", "PCH", AtkKind::Temp),
     (0x0012_0097, "atk_gpu", "GPU", AtkKind::Temp),
     (0x0011_0013, "atk_cpu_fan", "CPU", AtkKind::Fan),
     (0x0011_0014, "atk_gpu_fan", "GPU", AtkKind::Fan),

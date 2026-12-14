@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod crash;
 mod logo;
 mod model;
 mod monitor;
@@ -71,10 +72,27 @@ fn main() -> eframe::Result {
         dump();
         return Ok(());
     }
+    if let Some(i) = args.iter().position(|a| a == "--crash-analyze-days") {
+        unsafe {
+            windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS).ok();
+        }
+        let days = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(30);
+        match crash::analyze_history(days) {
+            Some(p) => println!("Report: {}", p.display()),
+            None => println!("No unexpected shutdown or blue screen in the last {} days.", days),
+        }
+        return Ok(());
+    }
     if let Some(i) = args.iter().position(|a| a == "--export-logo") {
         let dir = args.get(i + 1).map(std::path::PathBuf::from).unwrap_or_else(|| "assets".into());
         export_logo(&dir);
         return Ok(());
+    }
+
+    crash::install_hooks();
+    // Developer self-test: DMONITOR_SELFTEST_PANIC=<seconds> makes the UI panic after a delay.
+    if let Some(secs) = std::env::var("DMONITOR_SELFTEST_PANIC").ok().and_then(|v| v.parse::<u64>().ok()) {
+        app::SELFTEST_PANIC_AFTER.set(std::time::Duration::from_secs(secs)).ok();
     }
 
     let icon = {

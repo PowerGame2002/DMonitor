@@ -18,7 +18,13 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "crash_view.rs"]
+mod crash_view;
+
 const FAV_KEY: &str = "__favorites";
+
+/// Developer self-test (DMONITOR_SELFTEST_PANIC): panic the UI after this delay.
+pub static SELFTEST_PANIC_AFTER: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
 
 enum Row<'a> {
     FavHeader { open: bool, count: usize },
@@ -161,6 +167,7 @@ struct Toast {
     path: Option<PathBuf>,
     until: Instant,
     error: bool,
+    incident: Option<String>,
 }
 
 struct SaveDialog {
@@ -193,6 +200,13 @@ pub struct DMonitorApp {
     col_drag: Option<ColumnId>,
     fit_cur: RefCell<Fit>,
     fit_last: Fit,
+    crash_open: bool,
+    crash_sel: Option<String>,
+    crash_list: Vec<crate::crash::analysis::Incident>,
+    crash_rev: u64,
+    crash_loaded: bool,
+    crash_status: crate::crash::CrashShared,
+    started: Instant,
 }
 
 const TEMPLATE_ICONS: &[&str] = &[
@@ -216,7 +230,8 @@ impl DMonitorApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
         let cfg = Config::load();
-        let monitor = Monitor::start(cc.egui_ctx.clone(), Duration::from_millis(cfg.refresh_ms), cfg.nvml);
+        let crash_opts = crate::crash::CrashOptions { enabled: cfg.crash_watch, watch_apps: cfg.crash_watch_apps, keep: cfg.crash_keep };
+        let monitor = Monitor::start(cc.egui_ctx.clone(), Duration::from_millis(cfg.refresh_ms), cfg.nvml, crash_opts);
         let pm = crate::logo::render(96, true);
         let img = egui::ColorImage::from_rgba_unmultiplied([96, 96], &crate::logo::rgba(&pm));
         let logo = Some(cc.egui_ctx.load_texture("logo", img, egui::TextureOptions::LINEAR));
@@ -245,6 +260,13 @@ impl DMonitorApp {
             col_drag: None,
             fit_cur: RefCell::new(Fit::default()),
             fit_last: Fit::default(),
+            crash_open: false,
+            crash_sel: None,
+            crash_list: Vec::new(),
+            crash_rev: 0,
+            crash_loaded: false,
+            crash_status: Default::default(),
+            started: Instant::now(),
         }
     }
 
@@ -253,7 +275,7 @@ impl DMonitorApp {
     }
 
     fn toast(&mut self, text: impl Into<String>, path: Option<PathBuf>, error: bool) {
-        self.toast = Some(Toast { text: text.into(), path, until: Instant::now() + Duration::from_secs(5), error });
+        self.toast = Some(Toast { text: text.into(), path, until: Instant::now() + Duration::from_secs(5), error, incident: None });
     }
 
     fn active_template(&self) -> Option<&Template> {
@@ -754,6 +776,7 @@ impl DMonitorApp {
                 if icon_button(ui, ph::GEAR_SIX, "Settings", false).clicked() {
                     self.show_settings = !self.show_settings;
                 }
+                self.crash_button(ui);
                 let on_top = self.cfg.always_on_top;
                 if icon_button(ui, ph::PUSH_PIN, if on_top { "Always on top: ON" } else { "Always on top: OFF" }, on_top).clicked() {
                     self.cfg.always_on_top = !on_top;
@@ -1924,6 +1947,8 @@ impl DMonitorApp {
             }
         });
 
+        self.crash_settings(ui);
+
         section(ui, "Templates & data");
         ui.horizontal(|ui| {
             if ui.button("Restore default templates").clicked() {
@@ -2037,6 +2062,21 @@ impl DMonitorApp {
                     ui.label(RichText::new("Logging off (F5)").size(12.0).color(TEXT_FAINT));
                 }
             }
+            let armed = self.crash_status.armed;
+            let r = ui
+                .add(
+                    egui::Label::new(
+                        RichText::new(format!("{} Crash watch{}", ph::HEARTBEAT, if armed { "" } else { " off" }))
+                            .size(12.0)
+                            .color(if armed { OK } else { TEXT_FAINT }),
+                    )
+                    .sense(Sense::click()),
+                )
+                .on_hover_text(format!("{}\nClick to open Crash Watch", self.crash_status.status));
+            if r.clicked() {
+                self.crash_open = true;
+                self.crash_list = crate::crash::list();
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new(snap.time.format("%H:%M:%S").to_string()).size(12.0).color(TEXT_FAINT));
             });
@@ -2050,6 +2090,7 @@ impl DMonitorApp {
             return;
         }
         let mut open_path: Option<PathBuf> = None;
+        let mut open_incident: Option<String> = None;
         egui::Area::new(Id::unique("toast")).anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -42.0)).order(egui::Order::Foreground).show(ctx, |ui| {
             Frame::NONE
                 .fill(Color32::from_rgb(0x1A, 0x22, 0x31))
@@ -2066,11 +2107,22 @@ impl DMonitorApp {
                                 open_path = Some(p.clone());
                             }
                         }
+                        if let Some(id) = &t.incident {
+                            if ui.link("View report").clicked() {
+                                open_incident = Some(id.clone());
+                            }
+                        }
                     });
                 });
         });
         if let Some(p) = open_path {
             win::reveal_in_explorer(&p);
+        }
+        if let Some(id) = open_incident {
+            self.crash_open = true;
+            self.crash_sel = Some(id);
+            self.crash_list = crate::crash::list();
+            self.toast = None;
         }
         ctx.request_repaint_after(Duration::from_millis(250));
     }
@@ -2080,6 +2132,13 @@ impl eframe::App for DMonitorApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.snap = self.monitor.snapshot();
+        self.crash_poll();
+        if let Some(d) = SELFTEST_PANIC_AFTER.get() {
+            if self.started.elapsed() > *d {
+                panic!("DMonitor self-test panic (DMONITOR_SELFTEST_PANIC)");
+            }
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
         if self.snap.logging.is_none() && self.log_started.map(|t| t.elapsed() > Duration::from_secs(5)).unwrap_or(false) {
             self.log_started = None;
         }
@@ -2123,6 +2182,7 @@ impl eframe::App for DMonitorApp {
             .show(ui, |ui| self.tree(ui));
 
         self.dialogs(&ctx);
+        self.crash_window(&ctx);
         self.toast_ui(&ctx);
 
         if let Some(t) = self.dirty {
@@ -2136,6 +2196,7 @@ impl eframe::App for DMonitorApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::crash::mark_clean();
         self.cfg.save();
     }
 

@@ -24,14 +24,34 @@
 
 ![Snapshot](docs/snapshot-temperatures.png)
 
+## Crash Watch (crash-figyelő) ♥
+
+A DMonitor futás közben egy **„fekete dobozt”** vezet: minden szenzor utolsó 10 percét memóriában tartja, és kis, forgó CSV szeletekben (2–3 mp-enként fsync-elve) a lemezre is írja. Így kékhalál vagy áramszünet után is megmarad, mi történt a legvégén.
+
+| Mit érzékel | Hogyan |
+|---|---|
+| **Kékhalál (BSOD)** | Újraindítás után: `WER-SystemErrorReporting 1001`, `Kernel-Power 41` stop kóddal. A stop kód neve és magyarázata (pl. `0x116 VIDEO_TDR_FAILURE` → GPU driver) |
+| **Váratlan leállás / lefagyás** | `Kernel-Power 41` stop kód nélkül, `EventLog 6008`, nyomva tartott bekapcsológomb felismerése. A normál Windows leállást (`1074`/`6006`/`13`) **nem** jelzi hibának |
+| **Program összeomlása** | Élőben, 5 mp-enként: `Application Error 1000`. App neve, hibás modul (pl. NVIDIA driver DLL), kivételkód magyarázattal (`c0000005`, `c000001d`, …) |
+| **GPU driver reset** | `Display 4101`, `nvlddmkm` Xid, `LiveKernelEvent 141/117/1b0/193` |
+| **Hardverhiba** | `WHEA-Logger` (fatális és javított), CPU fojtás a firmware-től, kevés memória, lemezhibák |
+| **A DMonitor saját összeomlása** | Panic hook és natív kivételszűrő, a következő indításkor jelentéssel |
+
+Minden eseményhez **jelentés** készül (Crash Watch ablak + `report.html` + `sensors.csv`):
+* **Valószínű okok:** a stop kód vagy kivétel jelentése, és szenzoralapú szabályok. Ilyen például a CPU ≥ 95 °C, a GPU ≥ 88 °C, az SSD ≥ 72 °C, a GPU termikus fojtása vagy teljesítménylimitje, az órajel-esés terhelés alatt, a megtelt RAM/commit/VRAM, a lemerült akku, a leállt ventilátor, illetve a terhelés vagy üresjárat jellege.
+* **Utolsó értékek:** utolsó, max (utolsó 30 mp), max és átlag (5 perc).
+* **Grafikonok** az esemény előtti percekről.
+
+Rendszerösszeomlás után az ablak magától megnyílik; élő eseménynél értesítés jön „View report” linkkel. A fejlécben a ♥ gomb pirossal jelzi az új jelentéseket. A jelentések helye: `%APPDATA%\DMonitor\crash\incidents`.
+
 ## Szenzorforrások (kernel driver nélkül)
 
 | Eszköz | Forrás | Adatok |
 |---|---|---|
 | CPU | PDH *Processor Information*, *Energy Meter* (Intel RAPL), topológia API | Effektív órajel magonként (P/E mag felismerés), terhelés szálanként, Package / IA Cores / GT / DRAM fogyasztás |
-| Alaplap | ACPI hőzónák (PDH), **ASUS ATK ACPI** (`\\.\ATKACPI`) | `\_TZ.*` hőfokok; ASUS gépeken CPU/GPU hőfok és ventilátor-RPM |
+| Alaplap | ACPI hőzónák (PDH), **ASUS ATK ACPI** (`\\.\ATKACPI`) | `\_TZ.*` hőfokok; ASUS gépeken CPU / PCH / GPU hőfok és ventilátor-RPM |
 | GPU (bármely gyártó) | DXGI + PDH *GPU Engine* / *GPU Adapter Memory* | 3D / Copy / Video / Compute terhelés, dedikált és megosztott memória |
-| NVIDIA GPU | NVML (`nvml.dll`) | Hőfok, fogyasztás + limit, órajelek, terhelés, NVENC/NVDEC, VRAM, PCIe sebesség/sávszélesség, fojtási okok, P-state |
+| NVIDIA GPU | NVML (`nvml.dll`) + NVAPI (`nvapi64.dll`) | Hőfok, **Hot Spot**, Memory Junction / Board (ha a kártya támogatja), fogyasztás + limit, órajelek, terhelés, NVENC/NVDEC, VRAM, PCIe sebesség/sávszélesség, fojtási okok, P-state |
 | NVMe SSD | `IOCTL_STORAGE_QUERY_PROPERTY` (NVMe SMART log) | Hőfokok, állapot %, tartalék, bekapcsolt órák, ciklusok, nem biztonságos leállások, média hibák, olvasott/írt TB |
 | Lemezek | PDH *PhysicalDisk*, `GetDiskFreeSpaceEx` | Foglaltság, aktivitás, olvasás/írás MB/s, IOPS, késleltetés |
 | Akkumulátor | Battery IOCTL (`starship-battery`) | Feszültség, töltés/merítés W, tervezett / teljes / aktuális kapacitás, kopás, töltöttség, ciklusszám |
@@ -42,7 +62,7 @@ Admin jog **nem kell**: ezen a gépen (ASUS GU603HR) minden fenti adat normál f
 
 ### Korlátok
 
-A HWMonitor saját kernel drivert használ, ezért lát olyat, amit driver nélkül nem lehet kiolvasni: **magonkénti CPU hőfok, VID feszültség, Intel PCH hőfok, SuperIO feszültségek/ventilátorok asztali alaplapokon**. Laptopon ezeket részben pótolja az EC (ASUS ATK) és az ACPI. SATA SMART attribútumok egyelőre nincsenek (csak NVMe), AMD/Intel dGPU hőfok sincs (csak terhelés és memória).
+A HWMonitor saját kernel drivert használ, ezért lát olyat, amit driver nélkül nem lehet kiolvasni: **magonkénti CPU hőfok, VID feszültség, SuperIO feszültségek/ventilátorok asztali alaplapokon, a GPU feszültség/áram ágai**. Laptopon ezek egy részét pótolja az EC (ASUS ATK: CPU, PCH, GPU hőfok, ventilátorok) és az ACPI. A magonkénti CPU hőfokhoz a [PawnIO](https://pawnio.eu) driver támogatása a következő lépés. SATA SMART attribútumok egyelőre nincsenek (csak NVMe), AMD/Intel dGPU hőfok sincs (csak terhelés és memória).
 
 ## Build és futtatás
 
@@ -53,6 +73,7 @@ cargo build --release
 
 * `dmonitor.exe --dump`: minden szenzor kiírása a konzolra, provider-időzítésekkel
 * `dmonitor.exe --export-logo <mappa>`: a logó PNG-k és `.ico` exportja
+* `dmonitor.exe --crash-analyze-days <n>`: az utolsó n nap legutóbbi váratlan leállásáról / kékhaláláról jelentés készül a valódi eseménynaplóból (szenzoradat nélkül)
 
 A beállítások és sablonok helye: `%APPDATA%\DMonitor\config.json`. **Hordozható mód** (Beállítások → Templates & data): ha az exe mellett van egy `dmonitor.json`, az app azt használja, és semmit nem ír az `%APPDATA%`-ba. Ez pendrive-on is kényelmes.
 
@@ -67,6 +88,8 @@ src/
   monitor.rs       háttérszál: mintavétel, min/max/átlag/előzmény, CSV napló
   config.rs        beállítások + nézet sablonok (ViewState)
   snapshot.rs      teljes hosszú PNG renderelés (tiny-skia + ab_glyph)
+  crash/           Crash Watch: recorder.rs (fekete doboz), events.rs (eseménynapló), analysis.rs (okok), report.rs (HTML), mod.rs (figyelő, session, panic hook)
+  crash_view.rs    Crash Watch ablak
   logo.rs          procedurális logó (az app ikon és az exe .ico is ebből készül, build.rs)
   providers/       cpu, system (ACPI + ASUS ATK), memory, gpu (DXGI/PDH/NVML), storage (NVMe SMART), battery, network, pdh, win
 ```

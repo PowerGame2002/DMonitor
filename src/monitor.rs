@@ -1,6 +1,7 @@
 //! Background sampling thread: polls providers, keeps min/max/avg/history and
 //! publishes immutable snapshots for the UI. Also owns the CSV logger.
 
+use crate::crash::{CrashOptions, CrashShared, CrashWatch};
 use crate::model::*;
 use crate::providers::{self, ProviderOptions};
 use chrono::{DateTime, Local};
@@ -60,19 +61,26 @@ pub enum Command {
 
 pub struct Monitor {
     shared: Arc<Mutex<Arc<Snapshot>>>,
+    crash: Arc<Mutex<CrashShared>>,
     tx: Sender<Command>,
 }
 
 impl Monitor {
-    pub fn start(ctx: eframe::egui::Context, interval: Duration, nvml: bool) -> Self {
+    pub fn start(ctx: eframe::egui::Context, interval: Duration, nvml: bool, crash: CrashOptions) -> Self {
         let shared = Arc::new(Mutex::new(Arc::new(Snapshot::empty())));
+        let crash_shared = Arc::new(Mutex::new(CrashShared { status: "Crash watch is starting…".into(), ..Default::default() }));
         let (tx, rx) = channel();
         let s2 = shared.clone();
+        let c2 = crash_shared.clone();
         std::thread::Builder::new()
             .name("dmonitor-sampler".into())
-            .spawn(move || run(s2, rx, ctx, interval, nvml))
+            .spawn(move || run(s2, rx, ctx, interval, nvml, crash, c2))
             .expect("spawn sampler");
-        Self { shared, tx }
+        Self { shared, crash: crash_shared, tx }
+    }
+
+    pub fn crash_state(&self) -> CrashShared {
+        self.crash.lock().unwrap().clone()
     }
 
     pub fn snapshot(&self) -> Arc<Snapshot> {
@@ -162,7 +170,15 @@ impl Logger {
     }
 }
 
-fn run(shared: Arc<Mutex<Arc<Snapshot>>>, rx: Receiver<Command>, ctx: eframe::egui::Context, interval: Duration, nvml: bool) {
+fn run(
+    shared: Arc<Mutex<Arc<Snapshot>>>,
+    rx: Receiver<Command>,
+    ctx: eframe::egui::Context,
+    interval: Duration,
+    nvml: bool,
+    crash_opts: CrashOptions,
+    crash_shared: Arc<Mutex<CrashShared>>,
+) {
     let mut interval = interval;
     let mut opts = ProviderOptions { nvml };
     let mut providers = providers::create_all(&opts);
@@ -178,6 +194,9 @@ fn run(shared: Arc<Mutex<Arc<Snapshot>>>, rx: Receiver<Command>, ctx: eframe::eg
         }
         std::thread::sleep(Duration::from_millis(300));
     }
+    // Analyse how the previous session ended, then start the black-box recorder.
+    let mut watch = CrashWatch::start(crash_opts, crash_shared);
+    ctx.request_repaint();
     loop {
         let start = Instant::now();
         let mut list = Vec::new();
@@ -221,6 +240,8 @@ fn run(shared: Arc<Mutex<Arc<Snapshot>>>, rx: Receiver<Command>, ctx: eframe::eg
             }
         }
 
+        watch.tick(&hardware);
+
         let now = Local::now();
         if let Some(path) = pending_log.take() {
             match Logger::create(path, &hardware) {
@@ -261,7 +282,10 @@ fn run(shared: Arc<Mutex<Arc<Snapshot>>>, rx: Receiver<Command>, ctx: eframe::eg
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => {
+                    watch.flush();
+                    return;
+                }
             }
         }
     }

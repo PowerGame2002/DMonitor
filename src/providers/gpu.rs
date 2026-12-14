@@ -18,6 +18,7 @@ struct Adapter {
     luid: String, // "LUID_0X00000000_0X00011747" (upper-case, PDH style)
     dedicated_total: u64,
     nvml_index: Option<u32>,
+    nv_bus: Option<u32>,
 }
 
 struct EngineQuery {
@@ -41,6 +42,7 @@ impl EngineQuery {
 pub struct GpuProvider {
     adapters: Vec<Adapter>,
     nvml: Option<Nvml>,
+    nvapi: Option<super::nvapi::NvApi>,
     query: Option<EngineQuery>,
     pending: Option<EngineQuery>,
     ticks: u32,
@@ -69,6 +71,7 @@ fn list_adapters() -> Vec<Adapter> {
             luid,
             dedicated_total: desc.DedicatedVideoMemory as u64,
             nvml_index: None,
+            nv_bus: None,
         });
     }
     out
@@ -144,19 +147,39 @@ impl GpuProvider {
                     .find(|a| a.vendor == 0x10DE && a.nvml_index.is_none() && ((a.device << 16) | a.vendor) == did)
                 {
                     a.nvml_index = Some(idx);
+                    a.nv_bus = Some(pci.bus);
                 }
             }
         }
-        Self { adapters, nvml, query: EngineQuery::new(), pending: None, ticks: 0 }
+        let nvapi = if use_nvml && adapters.iter().any(|a| a.vendor == 0x10DE) { super::nvapi::NvApi::load() } else { None };
+        Self { adapters, nvml, nvapi, query: EngineQuery::new(), pending: None, ticks: 0 }
     }
 
-    fn add_nvml(&self, hw: &mut Hardware, idx: u32) -> (bool, bool) {
+    fn add_nvml(&self, hw: &mut Hardware, idx: u32, bus: Option<u32>) -> (bool, bool) {
         let Some(nvml) = self.nvml.as_ref() else { return (false, false) };
         let Ok(d) = nvml.device_by_index(idx) else { return (false, false) };
         let mut has_util = false;
         let mut has_mem = false;
         if let Ok(t) = d.temperature(TemperatureSensor::Gpu) {
             hw.add(SensorKind::Temperature, "gpu", "GPU", Unit::Celsius, Some(t as f64));
+        }
+        // Extra temperatures from NVAPI (Hot Spot, Memory Junction, board…).
+        if let Some(api) = self.nvapi.as_ref() {
+            let g = api.gpus.iter().find(|g| Some(g.bus) == bus).or(if api.gpus.len() == 1 { api.gpus.first() } else { None });
+            if let Some(g) = g {
+                let t = api.temps(g);
+                for (key, name, v) in [
+                    ("hotspot", "Hot Spot", t.hot_spot),
+                    ("memjunction", "Memory Junction", t.memory_junction),
+                    ("memory", "Memory", t.memory),
+                    ("board", "Board", t.board),
+                    ("psu", "Power Supply", t.power_supply),
+                ] {
+                    if let Some(v) = v {
+                        hw.add(SensorKind::Temperature, key, name, Unit::Celsius, Some(v));
+                    }
+                }
+            }
         }
         if let Ok(p) = d.power_usage() {
             hw.add(SensorKind::Power, "gpu", "GPU", Unit::Watt, Some(p as f64 / 1000.0));
@@ -294,7 +317,7 @@ impl Provider for GpuProvider {
             let mut hw = Hardware::new(format!("gpu/{:04x}:{:04x}/{}", a.vendor, a.device, a.luid), a.name.clone(), HardwareKind::Gpu);
             hw.tooltip = Some(format!("Vendor 0x{:04X}  ·  Device 0x{:04X}", a.vendor, a.device));
             let (nv_util, nv_mem) = match a.nvml_index {
-                Some(i) => self.add_nvml(&mut hw, i),
+                Some(i) => self.add_nvml(&mut hw, i, a.nv_bus),
                 None => (false, false),
             };
             if let Some(eng) = engines.get(&a.luid) {
