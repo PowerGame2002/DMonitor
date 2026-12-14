@@ -9,6 +9,7 @@ mod monitor;
 mod providers;
 mod snapshot;
 mod theme;
+mod update;
 
 use eframe::egui;
 
@@ -101,6 +102,24 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if args.iter().any(|a| a == "--check-update") {
+        attach_console();
+        match update::latest() {
+            Ok(Some(r)) if update::is_newer(&r.version, update::CURRENT) => println!("Update available: {} -> {}  ({})", update::CURRENT, r.version, r.url),
+            Ok(Some(r)) => println!("Up to date: {} (latest release {})", update::CURRENT, r.version),
+            Ok(None) => println!("No release published yet ({})", update::CURRENT),
+            Err(e) => println!("Update check failed: {}", e),
+        }
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--install-update") {
+        attach_console();
+        match update::install_cli(args.iter().any(|a| a == "--force")) {
+            Ok(m) => println!("{}", m),
+            Err(e) => println!("Update failed: {}", e),
+        }
+        return Ok(());
+    }
     if let Some(i) = args.iter().position(|a| a == "--export-logo") {
         let dir = args.get(i + 1).map(std::path::PathBuf::from).unwrap_or_else(|| "assets".into());
         export_logo(&dir);
@@ -115,6 +134,12 @@ fn main() -> eframe::Result {
         if providers::win::restart_elevated_with(&pass) {
             return Ok(());
         }
+    }
+
+    // After a self-update: wait for the previous instance to exit and remove its .old exe.
+    update::finish_restart(&args);
+    if let Some(v) = args.iter().position(|a| a == "--updated-from").and_then(|i| args.get(i + 1)) {
+        app::UPDATED_FROM.set(v.clone()).ok();
     }
 
     crash::install_hooks();

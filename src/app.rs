@@ -20,11 +20,15 @@ use std::time::{Duration, Instant};
 
 #[path = "crash_view.rs"]
 mod crash_view;
+#[path = "update_view.rs"]
+mod update_view;
 
 const FAV_KEY: &str = "__favorites";
 
 /// Developer self-test (DMONITOR_SELFTEST_PANIC): panic the UI after this delay.
 pub static SELFTEST_PANIC_AFTER: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+/// Set by `--updated-from <version>` after a self-update.
+pub static UPDATED_FROM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 enum Row<'a> {
     FavHeader { open: bool, count: usize },
@@ -168,6 +172,7 @@ struct Toast {
     until: Instant,
     error: bool,
     incident: Option<String>,
+    update: bool,
 }
 
 struct SaveDialog {
@@ -207,6 +212,11 @@ pub struct DMonitorApp {
     crash_loaded: bool,
     crash_status: crate::crash::CrashShared,
     started: Instant,
+    updater: crate::update::Updater,
+    update_checked: Option<Instant>,
+    update_seen: String,
+    update_manual: bool,
+    update_open: bool,
 }
 
 const TEMPLATE_ICONS: &[&str] = &[
@@ -236,7 +246,7 @@ impl DMonitorApp {
         let img = egui::ColorImage::from_rgba_unmultiplied([96, 96], &crate::logo::rgba(&pm));
         let logo = Some(cc.egui_ctx.load_texture("logo", img, egui::TextureOptions::LINEAR));
         let (snap_tx, snap_rx) = channel();
-        Self {
+        let mut app = Self {
             snap: monitor.snapshot(),
             cfg,
             monitor,
@@ -267,7 +277,16 @@ impl DMonitorApp {
             crash_loaded: false,
             crash_status: Default::default(),
             started: Instant::now(),
+            updater: crate::update::Updater::new(Some(cc.egui_ctx.clone())),
+            update_checked: None,
+            update_seen: String::new(),
+            update_manual: false,
+            update_open: false,
+        };
+        if let Some(from) = UPDATED_FROM.get() {
+            app.toast(format!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
         }
+        app
     }
 
     fn mark_dirty(&mut self) {
@@ -275,7 +294,7 @@ impl DMonitorApp {
     }
 
     fn toast(&mut self, text: impl Into<String>, path: Option<PathBuf>, error: bool) {
-        self.toast = Some(Toast { text: text.into(), path, until: Instant::now() + Duration::from_secs(5), error, incident: None });
+        self.toast = Some(Toast { text: text.into(), path, until: Instant::now() + Duration::from_secs(5), error, incident: None, update: false });
     }
 
     fn active_template(&self) -> Option<&Template> {
@@ -780,6 +799,7 @@ impl DMonitorApp {
                 if icon_button(ui, ph::GEAR_SIX, "Settings", false).clicked() {
                     self.show_settings = !self.show_settings;
                 }
+                self.update_button(ui);
                 self.crash_button(ui);
                 let on_top = self.cfg.always_on_top;
                 if icon_button(ui, ph::PUSH_PIN, if on_top { "Always on top: ON" } else { "Always on top: OFF" }, on_top).clicked() {
@@ -1988,6 +2008,8 @@ impl DMonitorApp {
             win::reveal_in_explorer(&d);
         }
 
+        self.update_settings(ui);
+
         section(ui, "About");
         ui.horizontal(|ui| {
             if let Some(t) = &self.logo {
@@ -2146,6 +2168,7 @@ impl DMonitorApp {
         }
         let mut open_path: Option<PathBuf> = None;
         let mut open_incident: Option<String> = None;
+        let mut open_update = false;
         egui::Area::new(Id::unique("toast")).anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -42.0)).order(egui::Order::Foreground).show(ctx, |ui| {
             Frame::NONE
                 .fill(Color32::from_rgb(0x1A, 0x22, 0x31))
@@ -2162,6 +2185,9 @@ impl DMonitorApp {
                                 open_path = Some(p.clone());
                             }
                         }
+                        if t.update && ui.link("Details").clicked() {
+                            open_update = true;
+                        }
                         if let Some(id) = &t.incident {
                             if ui.link("View report").clicked() {
                                 open_incident = Some(id.clone());
@@ -2172,6 +2198,10 @@ impl DMonitorApp {
         });
         if let Some(p) = open_path {
             win::reveal_in_explorer(&p);
+        }
+        if open_update {
+            self.update_open = true;
+            self.toast = None;
         }
         if let Some(id) = open_incident {
             self.crash_open = true;
@@ -2188,6 +2218,7 @@ impl eframe::App for DMonitorApp {
         let ctx = ui.ctx().clone();
         self.snap = self.monitor.snapshot();
         self.crash_poll();
+        self.update_poll(&ctx);
         if let Some(d) = SELFTEST_PANIC_AFTER.get() {
             if self.started.elapsed() > *d {
                 panic!("DMonitor self-test panic (DMONITOR_SELFTEST_PANIC)");
@@ -2238,6 +2269,7 @@ impl eframe::App for DMonitorApp {
 
         self.dialogs(&ctx);
         self.crash_window(&ctx);
+        self.update_window(&ctx);
         self.toast_ui(&ctx);
 
         if let Some(t) = self.dirty {

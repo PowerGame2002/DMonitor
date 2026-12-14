@@ -1,0 +1,343 @@
+//! Update check against GitHub Releases and in-place self-update.
+//!
+//! * `check` asks `api.github.com` for the latest release (no account, no telemetry: one GET).
+//! * `install` downloads the release's `.exe`, verifies its size and SHA-256 (GitHub's asset
+//!   digest), swaps it with the running exe (`dmonitor.exe` → `dmonitor.exe.old`) and starts the
+//!   new version, which waits for this process to exit and then removes the `.old` file.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+pub const REPO: &str = "tothdavid201/DMonitor";
+pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+const AGENT: &str = concat!("DMonitor/", env!("CARGO_PKG_VERSION"));
+
+pub fn releases_page() -> String {
+    format!("https://github.com/{}/releases", REPO)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Release {
+    pub version: String,
+    pub url: String,
+    pub notes: String,
+    pub published: String,
+    pub asset_url: Option<String>,
+    pub asset_size: u64,
+    pub sha256: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub enum State {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Release),
+    Downloading(Release, f32),
+    /// The new exe is in place; the app restarts itself.
+    Installed(Release),
+    Failed(String),
+}
+
+#[derive(Clone)]
+pub struct Updater {
+    state: Arc<Mutex<State>>,
+    ctx: Option<eframe::egui::Context>,
+}
+
+impl Updater {
+    pub fn new(ctx: Option<eframe::egui::Context>) -> Self {
+        Self { state: Arc::default(), ctx }
+    }
+
+    pub fn state(&self) -> State {
+        self.state.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    fn set(&self, s: State) {
+        if let Ok(mut g) = self.state.lock() {
+            *g = s;
+        }
+        if let Some(c) = &self.ctx {
+            c.request_repaint();
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self.state(), State::Checking | State::Downloading(..) | State::Installed(_))
+    }
+
+    /// Look for a newer release in the background.
+    pub fn check(&self) {
+        if self.busy() {
+            return;
+        }
+        self.set(State::Checking);
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let s = match latest() {
+                Ok(Some(r)) if is_newer(&r.version, CURRENT) => State::Available(r),
+                Ok(_) => State::UpToDate,
+                Err(e) => State::Failed(e),
+            };
+            me.set(s);
+        });
+    }
+
+    /// Download, verify and swap in the new exe, then call `restart` on success.
+    pub fn install(&self, rel: Release) {
+        if self.busy() {
+            return;
+        }
+        self.set(State::Downloading(rel.clone(), 0.0));
+        let me = self.clone();
+        std::thread::spawn(move || match download_and_swap(&me, &rel) {
+            Ok(()) => me.set(State::Installed(rel)),
+            Err(e) => me.set(State::Failed(e)),
+        });
+    }
+}
+
+// ------------------------------------------------------------ versions ----
+
+fn parse(v: &str) -> Vec<u64> {
+    v.trim().trim_start_matches(['v', 'V']).split(['.', '-', '+']).map_while(|p| p.parse().ok()).collect()
+}
+
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    let (a, b) = (parse(candidate), parse(current));
+    if a.is_empty() {
+        return false;
+    }
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+// ------------------------------------------------------------- GitHub ----
+
+/// Latest published (non-draft, non-prerelease) release, `None` if the repo has none yet.
+pub fn latest() -> Result<Option<Release>, String> {
+    let url = format!("https://api.github.com/repos/{}/releases/latest", REPO);
+    let (status, body) = http_get(&url, Some("Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28"), &mut |_, _| {})?;
+    if status == 404 {
+        return Ok(None);
+    }
+    if status != 200 {
+        return Err(format!("GitHub answered HTTP {}", status));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| format!("Unexpected answer from GitHub: {}", e))?;
+    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let asset = v["assets"]
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["name"].as_str().map(|n| n.to_ascii_lowercase().ends_with(".exe")).unwrap_or(false)));
+    Ok(Some(Release {
+        version: s("tag_name").trim_start_matches(['v', 'V']).to_string(),
+        url: s("html_url"),
+        notes: s("body"),
+        published: s("published_at").get(..10).unwrap_or_default().to_string(),
+        asset_url: asset.and_then(|a| a["browser_download_url"].as_str()).map(str::to_string),
+        asset_size: asset.and_then(|a| a["size"].as_u64()).unwrap_or(0),
+        sha256: asset.and_then(|a| a["digest"].as_str()).and_then(|d| d.strip_prefix("sha256:")).map(|d| d.to_ascii_lowercase()),
+    }))
+}
+
+// ------------------------------------------------------------- install ----
+
+fn old_path(exe: &std::path::Path) -> PathBuf {
+    exe.with_extension("exe.old")
+}
+
+fn download_and_swap(me: &Updater, rel: &Release) -> Result<(), String> {
+    let url = rel.asset_url.as_deref().ok_or("This release has no Windows .exe attached")?;
+    if !url.starts_with("https://github.com/") {
+        return Err("Unexpected download location".into());
+    }
+    let (status, data) = http_get(url, None, &mut |got, total| {
+        let total = if total > 0 { total } else { rel.asset_size };
+        if total > 0 {
+            if let Ok(mut g) = me.state.lock() {
+                *g = State::Downloading(rel.clone(), (got as f64 / total as f64).min(1.0) as f32);
+            }
+            if let Some(c) = &me.ctx {
+                c.request_repaint();
+            }
+        }
+    })?;
+    if status != 200 {
+        return Err(format!("Download failed: HTTP {}", status));
+    }
+    if rel.asset_size > 0 && data.len() as u64 != rel.asset_size {
+        return Err(format!("Download incomplete ({} of {} bytes)", data.len(), rel.asset_size));
+    }
+    if data.len() < 1024 * 1024 || &data[..2] != b"MZ" {
+        return Err("The downloaded file is not a Windows program".into());
+    }
+    if let Some(want) = &rel.sha256 {
+        let got = sha256_hex(&data)?;
+        if &got != want {
+            return Err("Checksum mismatch: the download was corrupted or altered".into());
+        }
+    }
+
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let new = exe.with_extension("exe.new");
+    let old = old_path(&exe);
+    std::fs::write(&new, &data).map_err(|e| format!("Cannot write next to {}: {}", exe.display(), e))?;
+    let _ = std::fs::remove_file(&old);
+    // A running exe cannot be overwritten, but it can be renamed.
+    if let Err(e) = std::fs::rename(&exe, &old) {
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("Cannot replace {}: {}", exe.display(), e));
+    }
+    if let Err(e) = std::fs::rename(&new, &exe) {
+        let _ = std::fs::rename(&old, &exe);
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("Cannot install the new version: {}", e));
+    }
+    Ok(())
+}
+
+/// `dmonitor --install-update [--force]`: same as the UI's "Install & restart", without the restart.
+pub fn install_cli(force: bool) -> Result<String, String> {
+    let rel = latest()?.ok_or("No release published yet")?;
+    if !force && !is_newer(&rel.version, CURRENT) {
+        return Ok(format!("Already up to date ({})", CURRENT));
+    }
+    let me = Updater::new(None);
+    download_and_swap(&me, &rel)?;
+    Ok(format!("Installed {} (was {}){}", rel.version, CURRENT, if rel.sha256.is_some() { ", SHA-256 verified" } else { "" }))
+}
+
+/// Start the freshly installed exe; it waits for this process to exit first.
+pub fn restart_into_new() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut args = vec!["--wait-pid".to_string(), std::process::id().to_string(), "--updated-from".to_string(), CURRENT.to_string()];
+    if crate::providers::win::is_elevated() {
+        args.push("--no-elevate".into()); // an elevated parent already gives an elevated child
+    }
+    std::process::Command::new(exe).args(args).spawn().is_ok()
+}
+
+/// Called early in `main` of the new version: wait for the old instance, then tidy up.
+pub fn finish_restart(args: &[String]) {
+    if let Some(pid) = args.iter().position(|a| a == "--wait-pid").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                WaitForSingleObject(h, 15_000);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let old = old_path(&exe);
+        for _ in 0..10 {
+            if !old.exists() || std::fs::remove_file(&old).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+}
+
+fn sha256_hex(data: &[u8]) -> Result<String, String> {
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    let mut out = [0u8; 32];
+    let st = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) };
+    if st.0 != 0 {
+        return Err(format!("SHA-256 failed (0x{:08X})", st.0));
+    }
+    Ok(out.iter().map(|b| format!("{:02x}", b)).collect())
+}
+
+// ---------------------------------------------------------------- HTTP ----
+
+struct Handle(*mut core::ffi::c_void);
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                let _ = windows::Win32::Networking::WinHttp::WinHttpCloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// Minimal HTTPS GET over WinHTTP (system proxy, TLS and redirects handled by Windows).
+fn http_get(url: &str, headers: Option<&str>, progress: &mut dyn FnMut(u64, u64)) -> Result<(u16, Vec<u8>), String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Networking::WinHttp::*;
+    let rest = url.strip_prefix("https://").ok_or("Only https:// URLs are supported")?;
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let err = |what: &str| format!("{} failed: {}", what, windows::core::Error::from_thread());
+    unsafe {
+        let session = Handle(WinHttpOpen(&HSTRING::from(AGENT), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        if session.0.is_null() {
+            return Err(err("WinHttpOpen"));
+        }
+        let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 30_000);
+        let conn = Handle(WinHttpConnect(session.0, &HSTRING::from(host), INTERNET_DEFAULT_HTTPS_PORT, 0));
+        if conn.0.is_null() {
+            return Err(err("Connect"));
+        }
+        let req = Handle(WinHttpOpenRequest(conn.0, &HSTRING::from("GET"), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE));
+        if req.0.is_null() {
+            return Err(err("Request"));
+        }
+        if let Some(h) = headers {
+            let w: Vec<u16> = h.encode_utf16().collect();
+            WinHttpAddRequestHeaders(req.0, &w, WINHTTP_ADDREQ_FLAG_ADD).map_err(|e| e.to_string())?;
+        }
+        WinHttpSendRequest(req.0, None, None, 0, 0, 0).map_err(|e| format!("Cannot reach {}: {}", host, e.message()))?;
+        WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(|e| format!("No answer from {}: {}", host, e.message()))?;
+
+        let query_u32 = |flag: u32| -> Result<u32, String> {
+            let mut v: u32 = 0;
+            let mut len = std::mem::size_of::<u32>() as u32;
+            WinHttpQueryHeaders(req.0, flag | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut v as *mut u32 as *mut _), &mut len, std::ptr::null_mut())
+                .map(|_| v)
+                .map_err(|e| e.message())
+        };
+        let status = query_u32(WINHTTP_QUERY_STATUS_CODE).map_err(|e| format!("Bad answer from {}: {}", host, e))? as u16;
+        let total = query_u32(WINHTTP_QUERY_CONTENT_LENGTH).unwrap_or(0) as u64;
+        let mut body = Vec::with_capacity(total.min(64 << 20) as usize);
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let mut read = 0u32;
+            WinHttpReadData(req.0, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read).map_err(|e| format!("Download interrupted: {}", e.message()))?;
+            if read == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..read as usize]);
+            if body.len() > 256 << 20 {
+                return Err("Response too large".into());
+            }
+            progress(body.len() as u64, total);
+        }
+        Ok((status, body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_newer;
+    #[test]
+    fn versions() {
+        assert!(is_newer("0.2.0", "0.1.0"));
+        assert!(is_newer("v0.1.1", "0.1.0"));
+        assert!(is_newer("1.0", "0.9.9"));
+        assert!(!is_newer("0.1.0", "0.1.0"));
+        assert!(!is_newer("v0.1.0", "0.2.0"));
+        assert!(!is_newer("garbage", "0.1.0"));
+    }
+}

@@ -294,6 +294,10 @@ pub struct Config {
     pub crash_keep: usize,
     /// Relaunch elevated at start (needed for PawnIO per-core CPU sensors).
     pub run_as_admin: bool,
+    /// Look for a newer release on GitHub at start (and once a day while running).
+    pub check_updates: bool,
+    /// A release the user chose to skip ("Skip this version").
+    pub skip_version: Option<String>,
 }
 
 impl Default for Config {
@@ -322,6 +326,8 @@ impl Default for Config {
             crash_auto_open: true,
             crash_keep: 30,
             run_as_admin: true,
+            check_updates: true,
+            skip_version: None,
         }
     }
 }

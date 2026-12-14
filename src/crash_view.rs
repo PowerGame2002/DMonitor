@@ -84,7 +84,7 @@ impl DMonitorApp {
                         self.crash_sel = Some(l.id.clone());
                     }
                     let text = if l.after_restart { format!("Previous session ended with a crash: {}", l.title) } else { format!("Crash detected: {}", l.title) };
-                    self.toast = Some(Toast { text, path: None, until: Instant::now() + Duration::from_secs(12), error: true, incident: Some(l.id) });
+                    self.toast = Some(Toast { text, path: None, until: Instant::now() + Duration::from_secs(12), error: true, incident: Some(l.id), update: false });
                 }
             }
         }

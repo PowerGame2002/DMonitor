@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DMonitor: hardverszenzor-monitor Windowsra</title>
+<meta name="description" content="Modern hardverszenzor-monitor Windowsra, Rustban: fa nézet, mentett sablonok, grafikonok, egy kattintásos képmentés, crash-figyelő és magonkénti CPU hőfokok.">
+<meta name="theme-color" content="#0A0D13">
+<meta property="og:title" content="DMonitor">
+<meta property="og:description" content="Modern hardware sensor monitor for Windows, written in Rust.">
+<meta property="og:image" content="https://tothdavid201.github.io/DMonitor/screenshot.png">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="icon" type="image/png" href="favicon.png">
+<style>
+  :root {
+    --bg: #0A0D13; --panel: #0F131B; --surface: #121721; --row: #141A25; --hw: #19202E;
+    --border: #222B3B; --text: #E6E9F0; --dim: #959EB2; --faint: #5E687C;
+    --accent: #22D3EE; --accent2: #A855F7; --ok: #34D399; --warn: #FBBF24; --hot: #F85A5A;
+    --grad: linear-gradient(135deg, var(--accent), var(--accent2));
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; display: block; }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+  kbd {
+    font: 600 12px/1 "Cascadia Mono", Consolas, monospace; color: var(--text);
+    background: var(--hw); border: 1px solid var(--border); border-bottom-width: 2px;
+    border-radius: 6px; padding: 3px 6px; white-space: nowrap;
+  }
+
+  /* ---------- nav ---------- */
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(10, 13, 19, .72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid transparent; transition: border-color .2s;
+  }
+  nav.scrolled { border-bottom-color: var(--border); }
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 650; font-size: 18px; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 30px; height: 30px; }
+  .links { display: flex; gap: 22px; margin-left: auto; }
+  .links a { color: var(--dim); font-size: 14.5px; }
+  .links a:hover { color: var(--text); text-decoration: none; }
+  .lang { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .lang button {
+    background: none; border: 0; color: var(--faint); font: 600 12px/1 inherit; padding: 7px 9px; cursor: pointer;
+  }
+  .lang button.on { background: var(--hw); color: var(--text); }
+
+  /* ---------- buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px; border-radius: 11px; padding: 13px 22px;
+    font-weight: 650; font-size: 15.5px; border: 1px solid var(--border); color: var(--text); background: var(--surface);
+    transition: transform .15s, box-shadow .15s, background .15s;
+  }
+  .btn:hover { text-decoration: none; transform: translateY(-1px); background: var(--hw); }
+  .btn.primary { background: var(--accent); border-color: transparent; color: #041B22; box-shadow: 0 8px 30px -8px rgba(34, 211, 238, .55); }
+  .btn.primary:hover { background: #4ADDF2; box-shadow: 0 12px 34px -8px rgba(34, 211, 238, .7); }
+  .btn svg { width: 19px; height: 19px; flex: none; }
+  .btn small { display: block; font-weight: 500; font-size: 12px; opacity: .75; margin-top: -2px; }
+
+  /* ---------- hero ---------- */
+  header.hero { position: relative; overflow: hidden; padding: 84px 0 40px; }
+  header.hero::before {
+    content: ""; position: absolute; inset: -20% -10% auto; height: 760px; z-index: -1;
+    background:
+      radial-gradient(600px 340px at 22% 18%, rgba(34, 211, 238, .16), transparent 70%),
+      radial-gradient(560px 360px at 82% 8%, rgba(168, 85, 247, .16), transparent 70%);
+  }
+  header.hero::after {
+    content: ""; position: absolute; inset: 0; z-index: -1; opacity: .35;
+    background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse 70% 55% at 50% 20%, #000 20%, transparent 75%);
+    -webkit-mask-image: radial-gradient(ellipse 70% 55% at 50% 20%, #000 20%, transparent 75%);
+  }
+  .hero-text { text-align: center; max-width: 780px; margin: 0 auto; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(18, 23, 33, .7); color: var(--dim); font-size: 13px;
+  }
+  .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  h1 {
+    font-size: clamp(40px, 6.4vw, 70px); line-height: 1.04; letter-spacing: -.025em; margin: 22px 0 18px; font-weight: 750;
+  }
+  h1 .g { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { color: var(--dim); font-size: clamp(17px, 2vw, 19.5px); margin: 0 auto 34px; max-width: 660px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .meta { color: var(--faint); font-size: 13.5px; margin-top: 18px; }
+  .meta span + span::before { content: "·"; margin: 0 9px; }
+
+  .pulse { width: min(560px, 90%); margin: 46px auto -10px; display: block; overflow: visible; }
+  .pulse path { stroke-dasharray: 900; stroke-dashoffset: 900; animation: draw 3.2s ease-in-out infinite; }
+  @keyframes draw { 0% { stroke-dashoffset: 900; } 55% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -900; } }
+
+  .shot {
+    position: relative; margin: 0 auto; max-width: 1000px; border-radius: 16px; padding: 1px;
+    background: linear-gradient(160deg, rgba(34, 211, 238, .45), rgba(34, 43, 59, .6) 30%, rgba(34, 43, 59, .6) 70%, rgba(168, 85, 247, .45));
+    box-shadow: 0 40px 120px -30px rgba(0, 0, 0, .9), 0 0 0 1px rgba(255, 255, 255, .02);
+  }
+  .shot img { border-radius: 15px; width: 100%; }
+
+  /* ---------- sections ---------- */
+  section { padding: 96px 0 0; }
+  .kicker { color: var(--accent); font-weight: 650; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; }
+  h2 { font-size: clamp(30px, 4vw, 44px); line-height: 1.12; letter-spacing: -.02em; margin: 10px 0 14px; font-weight: 720; }
+  .sub { color: var(--dim); font-size: 17.5px; max-width: 640px; margin: 0; }
+  .center { text-align: center; }
+  .center .sub { margin: 0 auto; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 44px; }
+  .card {
+    background: linear-gradient(180deg, var(--surface), var(--panel)); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 24px 24px 22px; transition: border-color .2s, transform .2s;
+  }
+  .card:hover { border-color: #34405A; transform: translateY(-2px); }
+  .ico {
+    width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center; margin-bottom: 16px;
+    background: color-mix(in srgb, var(--c, var(--accent)) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c, var(--accent)) 30%, transparent);
+    color: var(--c, var(--accent));
+  }
+  .ico svg { width: 22px; height: 22px; }
+  .card h3 { margin: 0 0 8px; font-size: 17.5px; font-weight: 650; }
+  .card p { margin: 0; color: var(--dim); font-size: 15px; }
+
+  .split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 56px; align-items: center; }
+  .split.rev { grid-template-columns: 1.15fr 1fr; }
+  .split.rev .text { order: 2; }
+  .split img { border-radius: 14px; border: 1px solid var(--border); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .85); }
+  ul.check { list-style: none; padding: 0; margin: 24px 0 0; display: grid; gap: 12px; }
+  ul.check li { display: flex; gap: 12px; color: var(--dim); font-size: 15.5px; }
+  ul.check li b { color: var(--text); font-weight: 600; }
+  ul.check li::before {
+    content: ""; flex: none; width: 20px; height: 20px; margin-top: 2px; border-radius: 6px;
+    background: rgba(52, 211, 153, .14) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-7' fill='none' stroke='%2334D399' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/16px no-repeat;
+  }
+
+  /* crash report mock */
+  .report { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .85); }
+  .report .top { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .report .top b { font-weight: 650; }
+  .report .top span { margin-left: auto; color: var(--faint); font-size: 13px; }
+  .tag { font-size: 11.5px; font-weight: 700; letter-spacing: .04em; padding: 3px 8px; border-radius: 6px; background: rgba(248, 90, 90, .15); color: var(--hot); }
+  .finding { display: flex; gap: 14px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .finding::before { content: ""; width: 3px; border-radius: 3px; background: var(--c); flex: none; }
+  .finding div b { display: block; font-size: 14.5px; font-weight: 620; }
+  .finding div span { color: var(--dim); font-size: 13.5px; }
+  .readings { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .readings div { padding: 14px 18px; border-right: 1px solid var(--border); }
+  .readings div:last-child { border-right: 0; }
+  .readings small { color: var(--faint); font-size: 12px; display: block; }
+  .readings strong { font-size: 20px; font-weight: 650; }
+  .readings .h { color: var(--hot); }
+  .readings .w { color: var(--warn); }
+
+  /* sources */
+  .sources { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 40px; }
+  .src { border: 1px solid var(--border); border-radius: 12px; padding: 18px; background: var(--panel); }
+  .src b { display: block; font-size: 15px; margin-bottom: 4px; }
+  .src span { color: var(--dim); font-size: 13.5px; line-height: 1.5; display: block; }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 44px; counter-reset: s; }
+  .step { position: relative; border: 1px solid var(--border); border-radius: var(--radius); padding: 26px 24px 22px; background: var(--panel); }
+  .step::before {
+    counter-increment: s; content: counter(s); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
+    background: var(--grad); color: #0A0D13; font-weight: 800; margin-bottom: 14px;
+  }
+  .step h3 { margin: 0 0 6px; font-size: 17px; }
+  .step p { margin: 0; color: var(--dim); font-size: 15px; }
+
+  .final {
+    margin-top: 96px; border: 1px solid var(--border); border-radius: 20px; padding: 56px 32px; text-align: center; position: relative; overflow: hidden;
+    background: radial-gradient(500px 240px at 20% 0%, rgba(34, 211, 238, .14), transparent 70%), radial-gradient(500px 240px at 80% 100%, rgba(168, 85, 247, .14), transparent 70%), var(--panel);
+  }
+  .final img { width: 72px; height: 72px; margin: 0 auto 18px; }
+  .final h2 { margin-top: 0; }
+  .final .sub { margin: 0 auto; }
+  .final .cta { margin-top: 28px; }
+
+  footer { color: var(--faint); font-size: 13.5px; padding: 48px 0 56px; }
+  footer .wrap { display: flex; gap: 20px; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 28px; }
+  footer a { color: var(--dim); }
+
+  @media (max-width: 960px) {
+    .grid, .steps { grid-template-columns: 1fr 1fr; }
+    .sources { grid-template-columns: 1fr 1fr; }
+    .split, .split.rev { grid-template-columns: 1fr; gap: 32px; }
+    .split.rev .text { order: 0; }
+    .links { display: none; }
+    .lang { margin-left: auto; }
+  }
+  @media (max-width: 620px) {
+    .grid, .steps, .sources { grid-template-columns: 1fr; }
+    header.hero { padding-top: 56px; }
+    section { padding-top: 72px; }
+    .readings { grid-template-columns: 1fr; }
+    .readings div { border-right: 0; border-bottom: 1px solid var(--border); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse path { animation: none; stroke-dashoffset: 0; }
+    .card, .btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<nav id="nav">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="logo.svg" alt="">DMonitor</a>
+    <div class="links">
+      <a href="#features" data-en="Features">Funkciók</a>
+      <a href="#crash" data-en="Crash Watch">Crash Watch</a>
+      <a href="#sensors" data-en="Sensors">Szenzorok</a>
+      <a href="#download" data-en="Download">Letöltés</a>
+      <a href="https://github.com/tothdavid201/DMonitor">GitHub</a>
+    </div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="hu">HU</button>
+      <button type="button" data-lang="en">EN</button>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-text">
+      <span class="eyebrow"><i></i><span data-en="Windows 10 / 11 · written in Rust">Windows 10 / 11 · Rustban írva</span></span>
+      <h1><span data-en="Every sensor.">Minden szenzor.</span><br><span class="g" data-en="At a glance.">Egy pillantás alatt.</span></h1>
+      <p class="lead" data-en="DMonitor is a modern hardware monitor for Windows: the familiar tree view, with saved templates, graphs, one-click snapshots and a crash watcher that tells you why your PC went down.">
+        A DMonitor modern hardvermonitor Windowsra: a jól ismert fa nézet, mentett sablonokkal, grafikonokkal, egy kattintásos képmentéssel és egy crash-figyelővel, ami megmondja, miért állt le a géped.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
+          <span><span data-en="Download for Windows">Letöltés Windowsra</span><small class="ver">DMonitor.exe</small></span>
+        </a>
+        <a class="btn" href="https://github.com/tothdavid201/DMonitor">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
+          <span data-en="Source on GitHub">Forráskód a GitHubon</span>
+        </a>
+      </div>
+      <div class="meta">
+        <span data-en="No installer, a single exe">Telepítés nélkül, egyetlen exe</span>
+        <span data-en="Updates itself">Magától frissül</span>
+        <span>~10 MB</span>
+      </div>
+    </div>
+
+    <svg class="pulse" viewBox="0 0 560 60" aria-hidden="true">
+      <defs><linearGradient id="pg" x1="0" x2="1"><stop offset="0" stop-color="#22D3EE" stop-opacity="0"/><stop offset=".3" stop-color="#22D3EE"/><stop offset=".7" stop-color="#A855F7"/><stop offset="1" stop-color="#A855F7" stop-opacity="0"/></linearGradient></defs>
+      <path d="M0 30 H210 L232 8 L258 54 L284 14 L302 30 H560" fill="none" stroke="url(#pg)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+
+    <div class="shot"><img src="screenshot.png" width="1056" height="899" alt="DMonitor main window: tree view with temperatures, fans, powers and clocks"></div>
+  </div>
+</header>
+
+<main>
+<section id="features">
+  <div class="wrap">
+    <div class="center">
+      <div class="kicker" data-en="Features">Funkciók</div>
+      <h2 data-en="Everything HWMonitor shows, and what you missed from it">Amit a HWMonitor tud, és ami hiányzott belőle</h2>
+      <p class="sub" data-en="The same sensors in the same tree, but you stop clicking: views are saved, types open across every device at once and a picture is one key away.">Ugyanazok a szenzorok ugyanabban a fában, de nem kell kattintgatni: a nézetek elmenthetők, egy típus minden eszközben egyszerre nyílik, a kép pedig egy billentyű.</p>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></div>
+        <h3 data-en="Saved templates">Mentett sablonok</h3>
+        <p data-en="Only need temperatures for a screenshot? One click (or Ctrl+1…9) brings back exactly that view: types, devices, columns and open groups.">Csak a hőfokok kellenek egy képhez? Egy kattintás (vagy <kbd>Ctrl</kbd>+<kbd>1…9</kbd>), és pontosan az a nézet jön vissza: típusok, eszközök, oszlopok, nyitott csoportok.</p>
+      </div>
+      <div class="card" style="--c: var(--warn)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg></div>
+        <h3 data-en="One type, everywhere">Egy típus mindenhol</h3>
+        <p data-en="Shift+click a type chip: every temperature opens in every component and the rest steps aside. Shift+click a group header does the same per type.">Shift+kattintás egy típus-chipen: az összes hőfok kinyílik minden alkatrészben, a többi félreáll. A csoportfejlécen ugyanez típusonként.</p>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div>
+        <h3 data-en="Snapshot">Snapshot</h3>
+        <p data-en="The visible sensors at full length on a clean PNG card, straight to the clipboard. Ctrl+S, at 1×, 2× or 3×.">A látható szenzorok teljes hosszban, letisztult PNG kártyán, egyből a vágólapon. <kbd>Ctrl</kbd>+<kbd>S</kbd>, 1×, 2× vagy 3× felbontásban.</p>
+      </div>
+      <div class="card" style="--c: var(--hot)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></div>
+        <h3 data-en="Crash Watch">Crash Watch</h3>
+        <p data-en="A black box of the last 10 minutes. After a blue screen, freeze, driver reset or app crash you get a report with the likely cause and the final temperatures.">Fekete doboz az utolsó 10 percről. Kékhalál, lefagyás, driver reset vagy app összeomlás után jelentést kapsz a valószínű okkal és a végső hőfokokkal.</p>
+      </div>
+      <div class="card" style="--c: var(--accent2)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></div>
+        <h3 data-en="Per-core CPU data">Magonkénti CPU adatok</h3>
+        <p data-en="With the signed PawnIO driver: per-core temperatures, Package, VID and PL1 / PL2 / PL4 limits, read-only.">Az aláírt PawnIO driverrel: magonkénti hőfok, Package, VID és PL1 / PL2 / PL4 limitek, kizárólag olvasással.</p>
+      </div>
+      <div class="card" style="--c: var(--ok)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="11" rx="2"/><circle cx="8" cy="11.5" r="2.5"/><circle cx="15" cy="11.5" r="2.5"/><path d="M5 17v3"/></svg></div>
+        <h3 data-en="GPU in detail">GPU részletesen</h3>
+        <p data-en="Hot Spot, Memory Junction, GPU voltage, Frame Buffer, Bus Interface and performance limits from NVML + NVAPI, named the way HWMonitor names them.">Hot Spot, Memory Junction, GPU feszültség, Frame Buffer, Bus Interface és teljesítménylimitek NVML + NVAPI alapon, a HWMonitor elnevezéseivel.</p>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h18M3 19h18M9 3v18"/></svg></div>
+        <h3 data-en="A table that bends">Hajlítható tábla</h3>
+        <p data-en="Drag columns to reorder or resize them, double-click an edge to auto-fit. Devices, sensor groups and favourites move with drag & drop.">Oszlopok átrendezése és átméretezése húzással, dupla katt a szélen: automatikus illesztés. Eszközök, csoportok és kedvencek drag & droppal mozognak.</p>
+      </div>
+      <div class="card" style="--c: var(--warn)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg></div>
+        <h3 data-en="Graphs & logging">Grafikonok és napló</h3>
+        <p data-en="A 15-minute graph for every sensor, Min / Max / Avg, and CSV logging of everything with F5, ready for Excel.">15 perces grafikon minden szenzorhoz, Min / Max / Átlag, és minden szenzor CSV-be naplózása <kbd>F5</kbd>-tel, Excel-barát formában.</p>
+      </div>
+      <div class="card" style="--c: var(--ok)">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg></div>
+        <h3 data-en="Updates itself">Magától frissül</h3>
+        <p data-en="When a new version is out, DMonitor tells you and swaps itself in one click, SHA-256 verified. Portable mode keeps everything next to the exe.">Ha új verzió jön, a DMonitor szól, és egy kattintással lecseréli magát, SHA-256 ellenőrzéssel. Hordozható módban minden az exe mellett marad.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap split">
+    <div class="text">
+      <div class="kicker" data-en="Snapshot">Snapshot</div>
+      <h2 data-en="Pictures worth posting">Képek, amiket érdemes megosztani</h2>
+      <p class="sub" data-en="Forum post, warranty claim or before/after a repaste: pick a template, press Ctrl+S and paste. The whole list is rendered, not just what fits on screen.">Fórumposzt, garanciális ügy vagy paszta­csere előtt-után: válassz sablont, nyomj <kbd>Ctrl</kbd>+<kbd>S</kbd>-t, és illeszd be. A teljes lista rákerül, nem csak ami a képernyőn látszik.</p>
+      <ul class="check">
+        <li><span data-en="&lt;b&gt;Logo, time and template name&lt;/b&gt; on every card"><b>Logó, idő és sablonnév</b> minden kártyán</span></li>
+        <li><span data-en="&lt;b&gt;Mini graphs&lt;/b&gt; of the recent history"><b>Mini grafikonok</b> az utóbbi percekről</span></li>
+        <li><span data-en="&lt;b&gt;Same columns&lt;/b&gt; as your table, in the same order"><b>Ugyanazok az oszlopok</b>, mint a táblában, ugyanabban a sorrendben</span></li>
+      </ul>
+    </div>
+    <img src="snapshot-temperatures.png" width="1680" height="1110" loading="lazy" alt="DMonitor snapshot card with temperatures of the mainboard, GPU and SSDs">
+  </div>
+</section>
+
+<section id="crash">
+  <div class="wrap split rev">
+    <div class="text">
+      <div class="kicker" style="color: var(--hot)">Crash Watch</div>
+      <h2 data-en="Know why it crashed">Tudd meg, miért omlott össze</h2>
+      <p class="sub" data-en="DMonitor keeps the last 10 minutes of every sensor on disk and watches Windows for trouble. When something happens, the report is waiting for you, even after a hard reset.">A DMonitor minden szenzor utolsó 10 percét a lemezen tartja, és figyeli a Windows eseményeit. Ha baj van, a jelentés vár rád, akár egy kemény újraindítás után is.</p>
+      <ul class="check">
+        <li><span data-en="&lt;b&gt;Blue screens&lt;/b&gt; with the stop code explained (e.g. 0x116 → GPU driver)"><b>Kékhalál</b> a stop kód magyarázatával (pl. 0x116 → GPU driver)</span></li>
+        <li><span data-en="&lt;b&gt;Unexpected shutdowns and freezes&lt;/b&gt;; normal shutdowns are ignored"><b>Váratlan leállás és lefagyás</b>; a normál leállást nem jelzi hibának</span></li>
+        <li><span data-en="&lt;b&gt;App crashes&lt;/b&gt; live, with the faulting module and exception code"><b>Program összeomlás</b> élőben, a hibás modullal és kivételkóddal</span></li>
+        <li><span data-en="&lt;b&gt;GPU driver resets&lt;/b&gt; and &lt;b&gt;WHEA hardware errors&lt;/b&gt;"><b>GPU driver reset</b> és <b>WHEA hardverhibák</b></span></li>
+      </ul>
+    </div>
+    <div class="report" aria-label="Example crash report">
+      <div class="top"><span class="tag">BSOD</span><b>0x116 VIDEO_TDR_FAILURE</b><span data-en="example report">példa jelentés</span></div>
+      <div class="finding" style="--c: var(--hot)"><div><b data-en="GPU driver stopped responding">A GPU driver nem válaszolt</b><span data-en="The stop code points to the display driver (nvlddmkm).">A stop kód a kijelző driverre mutat (nvlddmkm).</span></div></div>
+      <div class="finding" style="--c: var(--warn)"><div><b data-en="GPU Hot Spot reached 97 °C">A GPU Hot Spot 97 °C-ig ment</b><span data-en="In the last 30 seconds, under 99 % load.">Az utolsó 30 másodpercben, 99%-os terhelés mellett.</span></div></div>
+      <div class="finding" style="--c: var(--accent)"><div><b data-en="Power limit was active">Teljesítménylimit volt aktív</b><span data-en="The GPU was throttling on power right before the crash.">A GPU közvetlenül előtte teljesítménylimiten fojtott.</span></div></div>
+      <div class="readings">
+        <div><small data-en="CPU Package · last">CPU Package · utolsó</small><strong class="w">88 °C</strong></div>
+        <div><small data-en="GPU Hot Spot · max 30 s">GPU Hot Spot · max 30 mp</small><strong class="h">97 °C</strong></div>
+        <div><small data-en="GPU Power · last">GPU teljesítmény · utolsó</small><strong>125 W</strong></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="sensors">
+  <div class="wrap">
+    <div class="center">
+      <div class="kicker" data-en="Sensors">Szenzorok</div>
+      <h2 data-en="Read straight from the hardware">Közvetlenül a hardverből</h2>
+      <p class="sub" data-en="Windows' own interfaces wherever possible, the open PawnIO driver only where Windows has no answer.">Ahol lehet, a Windows saját felületein át; a nyílt PawnIO drivert csak ott használja, ahol a Windowsnak nincs válasza.</p>
+    </div>
+    <div class="sources">
+      <div class="src"><b>CPU</b><span data-en="Effective clock per core, load per thread, package / core / iGPU / DRAM power, per-core temperatures and VID.">Effektív órajel magonként, terhelés szálanként, Package / mag / iGPU / DRAM fogyasztás, magonkénti hőfok és VID.</span></div>
+      <div class="src"><b>GPU</b><span data-en="Any vendor: engine load and memory. NVIDIA: temperatures, voltage, power, clocks, limits, PCIe, P-state.">Bármely gyártó: terhelés és memória. NVIDIA: hőfokok, feszültség, fogyasztás, órajelek, limitek, PCIe, P-state.</span></div>
+      <div class="src"><b data-en="Mainboard">Alaplap</b><span data-en="ACPI thermal zones; on ASUS laptops CPU / PCH / GPU temperature and fan speeds through ATK ACPI.">ACPI hőzónák; ASUS laptopokon CPU / PCH / GPU hőfok és ventilátor-fordulat az ATK ACPI-n át.</span></div>
+      <div class="src"><b>NVMe SSD</b><span data-en="SMART: temperatures, health, spare, power-on hours, cycles, unsafe shutdowns, media errors, TB read / written.">SMART: hőfokok, állapot, tartalék, bekapcsolt órák, ciklusok, nem biztonságos leállások, média hibák, olvasott / írt TB.</span></div>
+      <div class="src"><b data-en="Disks">Lemezek</b><span data-en="Space used, activity, read / write speed, IOPS and latency for every drive.">Foglaltság, aktivitás, olvasási / írási sebesség, IOPS és késleltetés minden meghajtóra.</span></div>
+      <div class="src"><b data-en="Battery">Akkumulátor</b><span data-en="Voltage, charge / discharge rate, design vs. full capacity, wear level and cycle count.">Feszültség, töltés / merítés W, tervezett és teljes kapacitás, kopás és ciklusszám.</span></div>
+      <div class="src"><b data-en="Memory">Memória</b><span data-en="Physical and virtual (commit) memory usage.">Fizikai és virtuális (commit) memóriahasználat.</span></div>
+      <div class="src"><b data-en="Network">Hálózat</b><span data-en="Download / upload speed and session traffic per adapter.">Le / fel sebesség és munkamenet-forgalom adapterenként.</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="center">
+      <div class="kicker" data-en="Get started">Kezdés</div>
+      <h2 data-en="Running in a minute">Egy perc, és fut</h2>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <h3 data-en="Download">Töltsd le</h3>
+        <p data-en="Grab DMonitor.exe from the latest release. No installer, put it wherever you like.">Töltsd le a DMonitor.exe-t a legújabb kiadásból. Nincs telepítő, bárhová teheted.</p>
+      </div>
+      <div class="step">
+        <h3 data-en="Start it">Indítsd el</h3>
+        <p data-en="It starts as administrator (UAC), like HWMonitor. The exe is not code-signed yet, so SmartScreen may ask: More info → Run anyway.">Rendszergazdaként indul (UAC), mint a HWMonitor. Az exe még nincs aláírva, így a SmartScreen rákérdezhet: További információ → Futtatás mindenképp.</p>
+      </div>
+      <div class="step">
+        <h3 data-en="Optional: PawnIO">Opcionális: PawnIO</h3>
+        <p data-en="For per-core CPU temperatures install the PawnIO driver with one button in Settings → Hardware access.">A magonkénti CPU hőfokokhoz telepítsd a PawnIO drivert egy gombbal: Beállítások → Hardware access.</p>
+      </div>
+    </div>
+
+    <div class="final">
+      <img src="logo.svg" alt="">
+      <h2 data-en="Give it a try">Próbáld ki</h2>
+      <p class="sub" data-en="Free download for Windows 10 and 11 (64-bit).">Ingyenes letöltés Windows 10-re és 11-re (64 bites).</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
+          <span><span data-en="Download DMonitor">DMonitor letöltése</span><small class="ver">DMonitor.exe</small></span>
+        </a>
+        <a class="btn" href="https://github.com/tothdavid201/DMonitor/releases" data-en="All releases">Összes kiadás</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>DMonitor · Rust + egui · <a href="https://github.com/tothdavid201/DMonitor">GitHub</a></span>
+    <span data-en="Includes the PawnIO IntelMSR module (LGPL-2.1). HWMonitor is a trademark of CPUID; DMonitor is an independent project.">Tartalmazza a PawnIO IntelMSR modult (LGPL-2.1). A HWMonitor a CPUID védjegye; a DMonitor független projekt.</span>
+  </div>
+</footer>
+
+<script>
+  // Language: remembered choice, else the browser's language (Hungarian or English).
+  const nodes = document.querySelectorAll('[data-en]');
+  nodes.forEach(n => { n.dataset.hu = n.innerHTML; });
+  const titles = { hu: document.title, en: 'DMonitor: hardware sensor monitor for Windows' };
+  function setLang(l) {
+    nodes.forEach(n => { n.innerHTML = l === 'en' ? n.dataset.en : n.dataset.hu; });
+    document.documentElement.lang = l;
+    document.title = titles[l];
+    document.querySelectorAll('.lang button').forEach(b => b.classList.toggle('on', b.dataset.lang === l));
+    try { localStorage.setItem('dmonitor-lang', l); } catch (e) {}
+  }
+  let lang = null;
+  try { lang = localStorage.getItem('dmonitor-lang'); } catch (e) {}
+  if (!lang) lang = (navigator.language || 'en').toLowerCase().startsWith('hu') ? 'hu' : 'en';
+  setLang(lang);
+  document.querySelectorAll('.lang button').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
+
+  // Sticky nav border.
+  const nav = document.getElementById('nav');
+  addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 8), { passive: true });
+
+  // Latest version on the download buttons.
+  fetch('https://api.github.com/repos/tothdavid201/DMonitor/releases/latest')
+    .then(r => r.ok ? r.json() : null)
+    .then(r => {
+      if (!r || !r.tag_name) return;
+      const exe = (r.assets || []).find(a => /\.exe$/i.test(a.name));
+      const size = exe ? ' · ' + (exe.size / 1048576).toFixed(1) + ' MB' : '';
+      document.querySelectorAll('.ver').forEach(v => { v.textContent = 'DMonitor.exe · ' + r.tag_name + size; });
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>
