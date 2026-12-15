@@ -1,0 +1,113 @@
+# Linux and macOS builds. Runs on pushes and pull requests as a check, and is called by
+# the release workflow (`uses: ./.github/workflows/build-unix.yml`) with the release tag,
+# which then attaches DMonitor-linux-x86_64.tar.gz and DMonitor-macos.zip to that release.
+name: Build Linux and macOS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Tag of an existing release to attach the packages to (empty = build only)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux x86_64
+    # The oldest supported Ubuntu runner keeps the glibc requirement low:
+    # the binary runs on Ubuntu 22.04+, Debian 12+, Fedora 36+ and similar.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Smoke test (--dump)
+        run: |
+          ./target/release/dmonitor --dump | tee dump.txt
+          grep -q "\[Processor\]" dump.txt
+          grep -q "\[Memory\]" dump.txt
+      - name: Package
+        run: bash scripts/package-linux.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DMonitor-linux-x86_64
+          path: dist/DMonitor-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  linux-latest:
+    name: Linux smoke test (ubuntu-latest)
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DMonitor-linux-x86_64
+      - name: Run the packaged binary
+        run: |
+          tar -xzf DMonitor-linux-x86_64.tar.gz
+          ./DMonitor-linux-x86_64/dmonitor --dump | tee dump.txt
+          grep -q "\[Processor\]" dump.txt
+
+  macos:
+    name: macOS (universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Test
+        run: cargo test --locked
+      - name: Build and package DMonitor.app
+        run: bash scripts/package-macos.sh
+      - name: Smoke test (--dump)
+        run: |
+          ./dist/DMonitor.app/Contents/MacOS/dmonitor --dump | tee dump.txt
+          grep -q "\[Processor\]" dump.txt
+          grep -q "\[Memory\]" dump.txt
+          lipo -archs dist/DMonitor.app/Contents/MacOS/dmonitor
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DMonitor-macos
+          path: dist/DMonitor-macos.zip
+          if-no-files-found: error
+
+  attach:
+    name: Attach to release
+    if: inputs.release-tag != ''
+    needs: [linux, linux-latest, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
+        run: |
+          ls -l DMonitor-linux-x86_64.tar.gz DMonitor-macos.zip
+          gh release upload "$TAG" DMonitor-linux-x86_64.tar.gz DMonitor-macos.zip --clobber --repo "$GITHUB_REPOSITORY"
