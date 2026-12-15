@@ -114,6 +114,9 @@ jobs:
       contents: write
     with:
       release-tag: ""
+      # Set the repository variable MACOS_RUNNER (e.g. macos-15-intel) when GitHub is short
+      # of Apple silicon runners.
+      macos-runner: ${{ vars.MACOS_RUNNER || '' }}
 
   publish:
     name: Publish the release

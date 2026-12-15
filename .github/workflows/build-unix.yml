@@ -2,6 +2,9 @@
 # it attaches DMonitor-linux-x86_64.tar.gz and DMonitor-macos.zip to that (existing) release:
 # - from the release workflow: `uses: ./.github/workflows/build-unix.yml` with `release-tag`
 # - by hand: gh workflow run build-unix.yml -f release-tag=v0.2.0
+# When GitHub is short of Apple silicon runners (jobs cancelled after ~15 minutes in the
+# queue), build on an Intel Mac instead: -f macos-runner=macos-15-intel. The app is
+# universal either way.
 name: Build Linux and macOS
 
 on:
@@ -16,10 +19,18 @@ on:
         description: Tag of an existing release to attach the packages to (empty = build only)
         type: string
         default: ""
+      macos-runner:
+        description: GitHub runner label for the macOS build (empty = macos-latest)
+        type: string
+        default: ""
   workflow_call:
     inputs:
       release-tag:
         description: Tag of an existing release to attach the packages to (empty = build only)
+        type: string
+        default: ""
+      macos-runner:
+        description: GitHub runner label for the macOS build (empty = macos-latest)
         type: string
         default: ""
 
@@ -74,7 +85,7 @@ jobs:
 
   macos:
     name: macOS (universal)
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos-runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
