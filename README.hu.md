@@ -184,4 +184,4 @@ A DMonitor semmilyen telemetriát, szenzoradatot vagy crash-adatot nem küld seh
 
 ## Licenc
 
-[MIT](LICENSE). A mellékelt PawnIO `IntelMSR` modul licence LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)).
+[MIT](LICENSE). A mellékelt PawnIO `IntelMSR` modul licence LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)); részletek: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

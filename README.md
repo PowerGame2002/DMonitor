@@ -184,4 +184,4 @@ DMonitor sends no telemetry, sensor data or crash data anywhere. Its only automa
 
 ## License
 
-[MIT](LICENSE). The bundled PawnIO `IntelMSR` module is LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)).
+[MIT](LICENSE). The bundled PawnIO `IntelMSR` module is LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

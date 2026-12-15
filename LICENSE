@@ -19,13 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Third-party component shipped inside the Windows executable:
-
-assets/pawnio/IntelMSR.bin is the unmodified IntelMSR module of PawnIO.Modules
-(https://github.com/namazso/PawnIO.Modules), licensed under the GNU Lesser
-General Public License 2.1. Its license text is in assets/pawnio/COPYING and
-its source code is available from the project linked above. It is not covered
-by the MIT license above.
