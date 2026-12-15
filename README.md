@@ -34,6 +34,7 @@
 | **Group headers** | Click: expand / collapse. **Shift+click: expand / collapse the same type in every device.** |
 | **Snapshot** 📷 | Renders the visible rows **at full length** (not just what fits on screen) onto a clean PNG card: logo, time, template name, mini graphs. Saved to `Pictures/DMonitor` and copied to the clipboard. `Ctrl+S` / `F12`, 1×/2×/3× resolution. |
 | **Favorites** ★ | Pin any sensor (double-click / right-click); favorites show at the top. |
+| **Tray / menu bar** | Right-click a temperature, load or power sensor → **Show in tray**. On Windows and Linux each sensor gets a small tile with its value in the threshold color; on macOS one menu bar item lists them (`CPU 58°  GPU 45°`). The values keep updating while the window is minimized. Click a tile to open DMonitor, right-click it to remove it or quit; Settings → *Tray* lists them. Windows puts new icons under the **^** arrow next to the clock at first: drag them onto the taskbar. |
 | **Detail graph** | Click a sensor for a large graph of the last 15 minutes, with hover values and Now / Min / Max / Avg. |
 | **Search** | `Ctrl+F`: filter by device, type or sensor name. |
 | **CSV logging** | `F5`: every sensor to CSV (`Documents/DMonitor/Logs`), Excel friendly. |
@@ -50,16 +51,17 @@
 | **Temperatures** | CPU per core (PawnIO), package, ACPI / ASUS EC, GPU, NVMe, battery | Every hwmon chip: CPU per core (coretemp / k10temp), GPU (amdgpu / NVML / nouveau), NVMe / SATA (drivetemp), Wi-Fi, ACPI, super-I/O, laptop EC | SMC (Intel) or IOHID sensors (Apple silicon): CPU / SoC dies, GPU, SSD, battery |
 | **Fans, voltages** | ASUS EC fans, NVIDIA GPU voltage | Every hwmon fan / voltage / current the kernel exposes | Fans (SMC) |
 | **Power** | CPU package / cores / GT / DRAM (RAPL), NVIDIA GPU | CPU package / cores / DRAM (RAPL, **root**), PL1 / PL2, AMD and NVIDIA GPU | Total system power (SMC, where the Mac reports it) |
-| **Clocks, loads** | Per core and per thread, GPU engines | Per core and per thread, AMD / Intel / NVIDIA GPU | Per thread load, average / max clock, GPU load |
+| **Clocks, loads** | Per core and per thread, GPU engines | Per core and per thread, AMD / Intel / NVIDIA GPU | Per thread load, GPU load (the CPU's rated clock is in its tooltip) |
 | **Storage** | NVMe health (SMART), activity, rates, IOPS, latency, space | Activity, rates, IOPS, latency, space per mount; NVMe health (**root**) | Space and read / write rates per volume |
 | **Crash Watch** | Event Log: blue screens, shutdowns, app crashes, GPU resets, WHEA | systemd journal: kernel panics (pstore), unexpected shutdowns, core dumps, GPU hangs / Xid, MCE, OOM killer, I/O errors | Panic and crash reports, the kernel's "previous shutdown cause" |
+| **Tray** | Notification area, one tile per sensor | System tray (StatusNotifierItem: KDE and most desktops; GNOME with the AppIndicator extension), one tile per sensor | One menu bar item |
 | **Self-update** | Swaps the exe | Replaces the binary (when its file is writable by you) | Swaps `DMonitor.app` |
 
 **Windows:** download and run, nothing to install (settings live next to the exe in portable mode, or in `%APPDATA%\DMonitor`). Code signing through [SignPath Foundation](https://signpath.org/) is being set up; until the first signed release, Windows shows a SmartScreen warning ("Unknown publisher") for the downloaded exe: click **More info → Run anyway**. Signed releases show **SignPath Foundation** as the publisher. See [Code signing and privacy](#code-signing-and-privacy).
 
 **Linux:** unpack and run `./dmonitor` (X11 or Wayland, OpenGL). No driver and no root needed; root only adds CPU package power (the RAPL energy counters are root-only since Linux 5.10) and NVMe health: `sudo ./dmonitor --dump` shows them once. Crash Watch reads the system journal: on most distributions your user can (groups `systemd-journal`, `adm` or `wheel`), and only a persistent journal shows how the previous boot ended. `README.txt` in the archive shows how to add DMonitor to the app menu.
 
-**macOS:** unzip and move `DMonitor.app` to Applications. The app is not notarized by Apple (it is ad-hoc signed), so the first start needs **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*). No driver and no admin rights are used. Not available on macOS: CPU package power and per-core voltages (Apple exposes them only to `powermetrics`, which needs root), drive health (SMART), per-core temperatures on Intel Macs and the CPU clock of each core (macOS reports one nominal value on Apple silicon).
+**macOS:** unzip and move `DMonitor.app` to Applications. The app is not notarized by Apple (it is ad-hoc signed), so the first start needs **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*). No driver and no admin rights are used. Not available on macOS: CPU package power and per-core voltages (Apple exposes them only to `powermetrics`, which needs root), drive health (SMART), per-core temperatures on Intel Macs and live CPU clocks (macOS reports only the rated maximum, which DMonitor shows in the CPU's tooltip). The system and data volumes of an APFS container (`/` and `/System/Volumes/Data`) share their space, so they show as one drive.
 
 ## Crash Watch ♥
 
@@ -106,7 +108,7 @@ After a system crash the window opens by itself; live incidents raise a notifica
 
 | Device | Linux | macOS |
 |---|---|---|
-| CPU | `/proc/stat`, cpufreq, topology (P/E cores), RAPL (`/sys/class/powercap`), hwmon `coretemp` / `k10temp` / `zenpower` | sysinfo: load per thread, clocks; IOHID / SMC temperatures |
+| CPU | `/proc/stat`, cpufreq, topology (P/E cores), RAPL (`/sys/class/powercap`), hwmon `coretemp` / `k10temp` / `zenpower` | sysinfo: load per thread, rated clock; IOHID / SMC temperatures |
 | Mainboard | hwmon: ACPI, PCH, super-I/O (`nct6775`, `it87`, …), laptop EC (`asus`, `thinkpad`, `dell_smm`, …); name from DMI | SMC fans and total power, other SMC / IOHID temperatures |
 | GPU | NVML (NVIDIA, same sensors as on Windows without the NVAPI extras), amdgpu sysfs (load, VRAM) + hwmon (edge / junction / memory, fan, power, clocks), i915 / xe clock | sysinfo: load, memory; GPU temperatures |
 | Storage | `/sys/block/*/stat`, `statvfs`, NVMe SMART log ioctl (root), hwmon `nvme` / `drivetemp` | sysinfo: volumes (space, read / write rates); SSD temperature |
@@ -164,6 +166,7 @@ src/
   monitor.rs       background thread: sampling, min/max/avg/history, CSV log
   config.rs        settings + view templates (ViewState)
   snapshot.rs      full-length PNG rendering (tiny-skia + ab_glyph)
+  tray.rs          tray tiles (Windows, Linux) and the macOS menu bar item (tray-icon; tiles drawn with tiny-skia + ab_glyph)
   crash/           Crash Watch: recorder.rs (black box), events.rs (Windows Event Log), journal.rs (Linux journal), diag.rs (macOS reports), analysis.rs (causes), report.rs (HTML), mod.rs (watcher, session, panic hook)
   crash_view.rs    Crash Watch window
   update.rs        update check (GitHub Releases; WinHTTP or rustls), download, SHA-256, exe / binary / app swap

@@ -129,7 +129,7 @@ fn fill_rect(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: [u8; 4]) {
     }
 }
 
-fn fill_round(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 4], stroke: Option<([u8; 4], f32)>) {
+pub(crate) fn fill_round(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 4], stroke: Option<([u8; 4], f32)>) {
     let k = 0.5523 * r;
     let mut pb = PathBuilder::new();
     pb.move_to(x + r, y);

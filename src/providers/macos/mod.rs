@@ -156,18 +156,19 @@ impl Provider for MacProvider {
             add_temps(&mut hw, "soc", "SoC", &take(&mut temps, TempTarget::CpuSoc));
             add_temps(&mut hw, "cpu", "CPU", &take(&mut temps, TempTarget::Cpu));
             let cpus = sys.cpus();
-            let freqs: Vec<f64> = cpus.iter().map(|c| c.frequency() as f64).filter(|&f| f > 0.0).collect();
-            if !freqs.is_empty() {
-                let max = freqs.iter().cloned().fold(0.0, f64::max);
-                hw.add(SensorKind::Clock, "cores", "Cores (Max)", Unit::MHz, Some(max));
-                hw.add(SensorKind::Clock, "avg", "Cores (Average)", Unit::MHz, Some(freqs.iter().sum::<f64>() / freqs.len() as f64));
-            }
+            // macOS only reports the rated maximum (sysctl / IOKit), never the live clock, so it
+            // goes in the tooltip instead of a sensor that would look live.
+            let rated = cpus.iter().map(|c| c.frequency()).max().unwrap_or(0);
             let s = hw.add(SensorKind::Utilization, "total", "Processor", Unit::Percent, Some(sys.global_cpu_usage() as f64));
             for (i, c) in cpus.iter().enumerate() {
                 s.child(&format!("t{}", i), format!("CPU #{}", i), Some(c.usage() as f64));
             }
             let phys = System::physical_core_count().unwrap_or(cpus.len());
-            hw.tooltip = Some(format!("{} cores / {} threads", phys, cpus.len()));
+            hw.tooltip = Some(if rated > 0 {
+                format!("{} cores / {} threads  ·  up to {:.2} GHz", phys, cpus.len(), rated as f64 / 1000.0)
+            } else {
+                format!("{} cores / {} threads", phys, cpus.len())
+            });
             out.push(hw);
 
             // ---- Memory ----
@@ -215,20 +216,32 @@ impl Provider for MacProvider {
         }
 
         // ---- Volumes ----
+        // APFS keeps the sealed system volume ("/") and its data volume (/System/Volumes/Data)
+        // in one container: both report the container's size, free space and I/O, so a
+        // container is listed once, under "/" when it holds the system.
         let storage_temps = take(&mut temps, TempTarget::Storage);
         if let Some(d) = self.disks.as_mut() {
             d.refresh(self.ticks.is_multiple_of(30));
-            for (i, disk) in d.iter().enumerate() {
+            let list: Vec<&sysinfo::Disk> = d.iter().collect();
+            let mut order: Vec<usize> = (0..list.len()).collect();
+            order.sort_by_key(|&i| list[i].mount_point() != std::path::Path::new("/"));
+            let mut seen: Vec<(u64, u64)> = Vec::new();
+            for (n, i) in order.into_iter().enumerate() {
+                let disk = list[i];
+                let (total, free) = (disk.total_space(), disk.available_space());
+                if total > 0 && seen.iter().any(|&(t, f)| t == total && f.abs_diff(free) < 1 << 30) {
+                    continue;
+                }
+                seen.push((total, free));
                 let mount = disk.mount_point().to_string_lossy().to_string();
                 let name = disk.name().to_string_lossy().to_string();
                 let mut hw = Hardware::new(format!("disk/{}", mount), if name.is_empty() { mount.clone() } else { name }, HardwareKind::Storage);
                 hw.tooltip = Some(format!("{}  ·  {}", mount, disk.file_system().to_string_lossy()));
-                if mount == "/" || (i == 0 && !d.iter().any(|x| x.mount_point() == std::path::Path::new("/"))) {
+                if n == 0 {
                     for (label, v) in &storage_temps {
                         hw.add(SensorKind::Temperature, &key_of(label), label.clone(), Unit::Celsius, Some(*v));
                     }
                 }
-                let (total, free) = (disk.total_space(), disk.available_space());
                 if total > 0 {
                     hw.add(SensorKind::Utilization, "used_0", format!("Used Space ({})", mount), Unit::Percent, Some(total.saturating_sub(free) as f64 / total as f64 * 100.0));
                     hw.add(SensorKind::Data, "free_0", format!("Available Capacity ({})", mount), Unit::GigaByte, Some(free as f64 / 1e9));

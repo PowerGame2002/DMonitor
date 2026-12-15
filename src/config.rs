@@ -309,6 +309,8 @@ pub struct Config {
     pub skip_version: Option<String>,
     /// UI language (English by default).
     pub language: crate::i18n::Lang,
+    /// Sensor ids shown in the tray (Windows, Linux) or the menu bar (macOS), in order.
+    pub tray: Vec<String>,
 }
 
 impl Default for Config {
@@ -340,6 +342,7 @@ impl Default for Config {
             check_updates: true,
             skip_version: None,
             language: crate::i18n::Lang::En,
+            tray: Vec::new(),
         }
     }
 }

@@ -195,6 +195,7 @@ enum Action {
     CopyText(String),
     MoveHw(String, isize),
     ResetOrder,
+    ToggleTray(String),
 }
 
 struct Toast {
@@ -248,6 +249,7 @@ pub struct DMonitorApp {
     update_seen: String,
     update_manual: bool,
     update_open: bool,
+    tray: crate::tray::Tray,
 }
 
 const TEMPLATE_ICONS: &[&str] = &[
@@ -313,6 +315,7 @@ impl DMonitorApp {
             update_seen: String::new(),
             update_manual: false,
             update_open: false,
+            tray: crate::tray::Tray::new(&cc.egui_ctx),
         };
         if let Some(from) = UPDATED_FROM.get() {
             app.toast(tr!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
@@ -581,8 +584,78 @@ impl DMonitorApp {
                 v.hw_order.clear();
                 v.kind_order.clear();
             }
+            Action::ToggleTray(id) => {
+                if let Some(i) = self.cfg.tray.iter().position(|x| *x == id) {
+                    self.cfg.tray.remove(i);
+                } else {
+                    self.cfg.tray.push(id);
+                    if cfg!(windows) {
+                        self.toast(t("Added to the tray. If you can't see it, open the ^ arrow next to the clock and drag it onto the taskbar."), None, false);
+                    }
+                }
+            }
         }
         self.mark_dirty();
+    }
+
+    // ---------------------------------------------------------- tray ----
+
+    /// Values for the tray / menu bar, in the order they were added.
+    fn tray_entries(&self, snap: &Snapshot) -> Vec<crate::tray::Entry> {
+        let f = self.cfg.fahrenheit;
+        self.cfg
+            .tray
+            .iter()
+            .map(|id| match snap.find(id) {
+                Some((hw, s)) if s.value.is_some() => {
+                    let v = s.value.unwrap_or(0.0);
+                    let d = s.unit.display_value(v, f);
+                    let value = if s.unit == Unit::Watt && d < 9.95 { format!("{:.1}", d) } else { format!("{:.0}", d) };
+                    let unit = match s.unit {
+                        Unit::Celsius => "°",
+                        Unit::Percent => "%",
+                        Unit::Watt => " W",
+                        _ => "",
+                    };
+                    let c = self.color_for(s, v);
+                    crate::tray::Entry {
+                        id: id.clone(),
+                        label: format!("{} {}{}", tray_short(hw.kind), value, unit),
+                        value,
+                        tooltip: format!("{}  ·  {}: {}", hw.name, s.name, self.fmt(s, Some(v))),
+                        name: s.name.clone(),
+                        color: [c.r(), c.g(), c.b()],
+                    }
+                }
+                found => {
+                    let name = found.map(|(_, s)| s.name.clone()).unwrap_or_else(|| id.rsplit('/').next().unwrap_or(id).to_string());
+                    crate::tray::Entry { id: id.clone(), value: "–".into(), label: "–".into(), tooltip: name.clone(), name, color: [TEXT_DIM.r(), TEXT_DIM.g(), TEXT_DIM.b()] }
+                }
+            })
+            .collect()
+    }
+
+    fn tray_poll(&mut self, ctx: &egui::Context) {
+        let snap = self.monitor.snapshot();
+        if snap.tick == 0 && !self.cfg.tray.is_empty() {
+            return; // nothing sampled yet: wait instead of flashing "–"
+        }
+        let entries = self.tray_entries(&snap);
+        let px = (16.0 * ctx.native_pixels_per_point().unwrap_or(1.0)).round() as u32;
+        for a in self.tray.update(entries, px) {
+            match a {
+                crate::tray::Action::Show => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                crate::tray::Action::Remove(id) => {
+                    self.cfg.tray.retain(|x| *x != id);
+                    self.mark_dirty();
+                }
+                crate::tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
     }
 
     fn toggle_logging(&mut self) {
@@ -1748,6 +1821,7 @@ impl DMonitorApp {
             actions.push(Action::ToggleFavorite(s.id.clone()));
         }
         let fav = self.cfg.favorites.iter().any(|f| *f == s.id);
+        let in_tray = self.cfg.tray.iter().any(|f| *f == s.id);
         let value = self.fmt(s, s.value);
         resp.context_menu(|ui| {
             let label = format!("{}  {}", ph::STAR, if fav { t("Unpin from Favorites") } else { t("Pin to Favorites") });
@@ -1762,6 +1836,13 @@ impl DMonitorApp {
             if ui.button(format!("{}  {}", ph::COPY, t("Copy value"))).clicked() {
                 actions.push(Action::CopyText(format!("{}: {}", s.name, value)));
                 ui.close();
+            }
+            if tray_capable(s) {
+                let label = if in_tray { crate::tray::remove_label() } else { crate::tray::show_label() };
+                if ui.button(format!("{}  {}", ph::TRAY_ARROW_UP, label)).clicked() {
+                    actions.push(Action::ToggleTray(s.id.clone()));
+                    ui.close();
+                }
             }
             ui.separator();
             if ui.button(format!("{}  {}", ph::EYE_SLASH, t("Hide sensor"))).clicked() {
@@ -1907,13 +1988,17 @@ impl DMonitorApp {
 
         if self.show_settings {
             let mut open = true;
+            // Taller than a small window (or a laptop screen): scroll inside instead of overflowing.
+            let max_h = (ctx.content_rect().height() - 140.0).max(160.0);
             egui::Window::new(format!("{}  {}", ph::GEAR_SIX, t("Settings")))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .default_width(420.0)
                 .anchor(Align2::RIGHT_TOP, vec2(-16.0, 70.0))
-                .show(ctx, |ui| self.settings_ui(ui));
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().id_salt("settings-scroll").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| self.settings_ui(ui));
+                });
             self.show_settings = open;
         }
     }
@@ -1945,8 +2030,11 @@ impl DMonitorApp {
                 }
             }
         });
-        ui.checkbox(&mut self.cfg.nvml, t("Read NVIDIA GPUs through NVML (temperature, power, clocks…)"));
-        ui.label(RichText::new(t("On Optimus laptops polling NVML can keep the dGPU awake.")).size(11.0).color(TEXT_FAINT));
+        // macOS has no NVIDIA driver, so the option would do nothing there.
+        if cfg!(not(target_os = "macos")) {
+            ui.checkbox(&mut self.cfg.nvml, t("Read NVIDIA GPUs through NVML (temperature, power, clocks…)"));
+            ui.label(RichText::new(t("On Optimus laptops polling NVML can keep the dGPU awake.")).size(11.0).color(TEXT_FAINT));
+        }
 
         section(ui, t("Display"));
         ui.horizontal(|ui| {
@@ -1964,6 +2052,8 @@ impl DMonitorApp {
         ui.checkbox(&mut self.cfg.show_summaries, t("Show device summary in device rows"));
         ui.checkbox(&mut self.cfg.compact, t("Compact rows"));
         ui.checkbox(&mut self.cfg.always_on_top, t("Always on top"));
+
+        self.tray_settings_ui(ui);
 
         section(ui, t("Snapshots"));
         ui.horizontal(|ui| {
@@ -2065,7 +2155,7 @@ impl DMonitorApp {
             }
             ui.vertical(|ui| {
                 ui.label(RichText::new(format!("DMonitor {}", env!("CARGO_PKG_VERSION"))).font(font_sb(14.0)));
-                ui.label(RichText::new(t("Hardware sensors for Windows, written in Rust.")).size(12.0).color(TEXT_DIM));
+                ui.label(RichText::new(t("Hardware sensors for Windows, macOS and Linux, written in Rust.")).size(12.0).color(TEXT_DIM));
             });
         });
 
@@ -2090,6 +2180,40 @@ impl DMonitorApp {
                 self.monitor.send(Command::SetNvml(self.cfg.nvml));
             }
             self.mark_dirty();
+        }
+    }
+
+    fn tray_settings_ui(&mut self, ui: &mut Ui) {
+        section(ui, if cfg!(target_os = "macos") { t("Menu bar") } else { t("Tray") });
+        let faint = |ui: &mut Ui, text: &str| {
+            ui.label(RichText::new(text).size(11.0).color(TEXT_FAINT));
+        };
+        if self.cfg.tray.is_empty() {
+            ui.label(tr!("Right-click a temperature, load or power sensor and choose “{}”.", crate::tray::show_label()));
+        } else {
+            let mut remove = None;
+            for id in &self.cfg.tray {
+                let name = self.snap.find(id).map(|(hw, s)| format!("{}  ·  {}", hw.name, s.name)).unwrap_or_else(|| id.clone());
+                ui.horizontal(|ui| {
+                    if small_button(ui, ph::X, crate::tray::remove_label()).clicked() {
+                        remove = Some(id.clone());
+                    }
+                    ui.label(name);
+                });
+            }
+            if let Some(id) = remove {
+                self.cfg.tray.retain(|x| *x != id);
+                self.mark_dirty();
+            }
+            faint(ui, &tr!("Add more by right-clicking a sensor and choosing “{}”.", crate::tray::show_label()));
+        }
+        if cfg!(windows) {
+            faint(ui, t("Windows puts new icons under the ^ arrow next to the clock: drag them onto the taskbar to keep them in view."));
+        } else if cfg!(target_os = "linux") {
+            faint(ui, t("Needs a desktop with tray icons (StatusNotifierItem). On GNOME, install the AppIndicator extension."));
+        }
+        if let Some(e) = &self.tray.error {
+            ui.label(RichText::new(tr!("The tray isn't available: {}", e)).size(12.0).color(HOT));
         }
     }
 
@@ -2297,6 +2421,11 @@ impl DMonitorApp {
 }
 
 impl eframe::App for DMonitorApp {
+    /// Runs before every frame and, unlike `ui`, also while the window is minimized.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tray_poll(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.snap = self.monitor.snapshot();
@@ -2377,6 +2506,24 @@ impl eframe::App for DMonitorApp {
 }
 
 // ------------------------------------------------------------ widgets ----
+
+/// Sensors whose value fits a tray tile: temperatures, percentages and power.
+fn tray_capable(s: &Sensor) -> bool {
+    matches!(s.unit, Unit::Celsius | Unit::Percent | Unit::Watt)
+}
+
+/// Device prefix in the macOS menu bar ("CPU 58°").
+fn tray_short(kind: HardwareKind) -> &'static str {
+    match kind {
+        HardwareKind::Mainboard => "MB",
+        HardwareKind::Cpu => "CPU",
+        HardwareKind::Memory => "RAM",
+        HardwareKind::Gpu => "GPU",
+        HardwareKind::Storage => t("Disk"),
+        HardwareKind::Battery => t("Bat"),
+        HardwareKind::Network => t("Net"),
+    }
+}
 
 fn first_char(s: &str) -> char {
     s.chars().next().unwrap_or(' ')

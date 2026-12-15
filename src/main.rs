@@ -13,6 +13,7 @@ mod platform;
 mod providers;
 mod snapshot;
 mod theme;
+mod tray;
 mod update;
 
 use eframe::egui;

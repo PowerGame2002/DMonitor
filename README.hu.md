@@ -34,6 +34,7 @@
 | **Csoport-fejléc** | Kattintás: nyit/csuk. **Shift+kattintás: ugyanazt a típust minden eszközben nyitja/csukja.** |
 | **Snapshot** 📷 | A látható sorokat **teljes hosszban** (nem csak a képernyőn látszó részt) szép PNG kártyára rendereli: logó, gépnév, idő, sablonnév, mini grafikonok. Mentés a `Képek/DMonitor` (`Pictures/DMonitor`) mappába és vágólapra. `Ctrl+S` / `F12`, 1×/2×/3× felbontás. |
 | **Kedvencek** ★ | Bármely szenzor kitűzhető (dupla katt / jobb klikk), a lista tetején jelenik meg. |
+| **Tálca / menüsor** | Hőmérséklet-, terhelés- vagy teljesítményszenzorra jobb klikk → **Megjelenítés a tálcán**. Windowson és Linuxon minden szenzor kap egy kis csempét az értékével, a küszöbök szerinti színnel; macOS-en egyetlen menüsor-elem mutatja őket (`CPU 58°  GPU 45°`). Az értékek akkor is frissülnek, ha az ablak le van kicsinyítve. A csempére kattintva megnyílik a DMonitor, jobb klikkel eltávolítható, vagy kiléphetsz; a Beállítások → *Tálca* listázza őket. A Windows az új ikonokat először az óra melletti **^** nyíl alá teszi: húzd őket a tálcára. |
 | **Részletes grafikon** | Szenzorra kattintva alul nagy grafikon (utolsó 15 perc), hover-értékkel és Most/Min/Max/Átlag értékekkel. |
 | **Keresés** | `Ctrl+F`: szűrés eszköz-, típus- vagy szenzornévre. |
 | **CSV naplózás** | `F5`: minden szenzor CSV-be (`Dokumentumok/DMonitor/Logs`), Excel-barát. |
@@ -50,16 +51,17 @@
 | **Hőmérsékletek** | CPU magonként (PawnIO), package, ACPI / ASUS EC, GPU, NVMe, akku | Minden hwmon chip: CPU magonként (coretemp / k10temp), GPU (amdgpu / NVML / nouveau), NVMe / SATA (drivetemp), Wi-Fi, ACPI, super-I/O, laptop EC | SMC (Intel) vagy IOHID szenzorok (Apple silicon): CPU / SoC lapkák, GPU, SSD, akku |
 | **Ventilátorok, feszültségek** | ASUS EC ventilátorok, NVIDIA GPU feszültség | A kernel által látott összes hwmon ventilátor / feszültség / áram | Ventilátorok (SMC) |
 | **Fogyasztás** | CPU package / magok / GT / DRAM (RAPL), NVIDIA GPU | CPU package / magok / DRAM (RAPL, **root**), PL1 / PL2, AMD és NVIDIA GPU | A gép teljes fogyasztása (SMC, ha a Mac közli) |
-| **Órajelek, terhelés** | Magonként és szálanként, GPU motorok | Magonként és szálanként, AMD / Intel / NVIDIA GPU | Szálankénti terhelés, átlagos / max órajel, GPU terhelés |
+| **Órajelek, terhelés** | Magonként és szálanként, GPU motorok | Magonként és szálanként, AMD / Intel / NVIDIA GPU | Szálankénti terhelés, GPU terhelés (a CPU névleges órajele a buboréksúgójában) |
 | **Tárolók** | NVMe állapot (SMART), aktivitás, sebesség, IOPS, késleltetés, foglaltság | Aktivitás, sebesség, IOPS, késleltetés, foglaltság csatolási pontonként; NVMe állapot (**root**) | Kötetenként foglaltság és olvasási / írási sebesség |
 | **Crash Watch** | Eseménynapló: kékhalál, leállás, programösszeomlás, GPU reset, WHEA | systemd journal: kernelpánik (pstore), váratlan leállás, core dump, GPU lefagyás / Xid, MCE, OOM killer, I/O hibák | Pánik- és összeomlás-jelentések, a kernel „előző leállás oka” bejegyzése |
+| **Tálca** | Értesítési terület, szenzoronként egy csempe | Rendszertálca (StatusNotifierItem: KDE és a legtöbb asztal; GNOME alatt az AppIndicator bővítménnyel), szenzoronként egy csempe | Egy menüsor-elem |
 | **Önfrissítés** | Kicseréli az exét | Kicseréli a programfájlt (ha a felhasználód írhatja) | Kicseréli a `DMonitor.app`-ot |
 
 **Windows:** letöltés után indítsd el, telepíteni nem kell (hordozható módban a beállítások az exe mellett vannak, egyébként a `%APPDATA%\DMonitor` mappában). A [SignPath Foundation](https://signpath.org/) általi kódaláírás beállítása folyamatban van; az első aláírt kiadásig a Windows SmartScreen figyelmeztetést mutat a letöltött exére („Ismeretlen közzétevő”): kattints a **További információ → Futtatás mindenképp** gombra. Az aláírt kiadásoknál a közzétevő **SignPath Foundation**. Részletek: [Kódaláírás és adatvédelem](#kódaláírás-és-adatvédelem).
 
 **Linux:** kicsomagolás után `./dmonitor` (X11 vagy Wayland, OpenGL). Nem kell hozzá driver és root sem; root jog csak a CPU package fogyasztását (a RAPL energiaszámlálók a Linux 5.10 óta csak rootként olvashatók) és az NVMe állapotot adja hozzá: egyszeri listához `sudo ./dmonitor --dump`. A Crash Watch a rendszernaplót (journal) olvassa: a legtöbb disztribúción a felhasználód eléri (`systemd-journal`, `adm` vagy `wheel` csoport), és az előző indítás végét csak tartós (persistent) journal mutatja. Az archívumban lévő `README.txt` leírja, hogyan kerül a DMonitor az alkalmazásmenübe.
 
-**macOS:** kicsomagolás után a `DMonitor.app`-ot húzd az Alkalmazások mappába. Az appot az Apple nem hitelesítette (notarizálta), csak ad-hoc aláírt, ezért az első indításhoz **jobb klikk → Megnyitás** kell (vagy Rendszerbeállítások → Adatvédelem és biztonság → *Megnyitás mindenképp*). Nem használ drivert és rendszergazdai jogot. macOS-en nem érhető el: a CPU package fogyasztása és a magonkénti feszültség (az Apple ezeket csak a root jogot igénylő `powermetrics`-nek adja), a meghajtók állapota (SMART), Intel Macen a magonkénti hőfok, és a magonkénti órajel (Apple siliconon a macOS egyetlen névleges értéket ad).
+**macOS:** kicsomagolás után a `DMonitor.app`-ot húzd az Alkalmazások mappába. Az appot az Apple nem hitelesítette (notarizálta), csak ad-hoc aláírt, ezért az első indításhoz **jobb klikk → Megnyitás** kell (vagy Rendszerbeállítások → Adatvédelem és biztonság → *Megnyitás mindenképp*). Nem használ drivert és rendszergazdai jogot. macOS-en nem érhető el: a CPU package fogyasztása és a magonkénti feszültség (az Apple ezeket csak a root jogot igénylő `powermetrics`-nek adja), a meghajtók állapota (SMART), Intel Macen a magonkénti hőfok, és az élő CPU-órajel (a macOS csak a névleges maximumot adja, ezt a DMonitor a CPU buboréksúgójában mutatja). Egy APFS-tároló rendszer- és adatkötete (`/` és `/System/Volumes/Data`) közös tárhelyen osztozik, ezért egy meghajtóként jelenik meg.
 
 ## Crash Watch (crash-figyelő) ♥
 
@@ -106,7 +108,7 @@ Rendszerösszeomlás után az ablak magától megnyílik; élő eseménynél ér
 
 | Eszköz | Linux | macOS |
 |---|---|---|
-| CPU | `/proc/stat`, cpufreq, topológia (P/E magok), RAPL (`/sys/class/powercap`), hwmon `coretemp` / `k10temp` / `zenpower` | sysinfo: szálankénti terhelés, órajelek; IOHID / SMC hőfokok |
+| CPU | `/proc/stat`, cpufreq, topológia (P/E magok), RAPL (`/sys/class/powercap`), hwmon `coretemp` / `k10temp` / `zenpower` | sysinfo: szálankénti terhelés, névleges órajel; IOHID / SMC hőfokok |
 | Alaplap | hwmon: ACPI, PCH, super-I/O (`nct6775`, `it87`, …), laptop EC (`asus`, `thinkpad`, `dell_smm`, …); név a DMI-ből | SMC ventilátorok és teljes fogyasztás, további SMC / IOHID hőfokok |
 | GPU | NVML (NVIDIA, ugyanazok a szenzorok, mint Windowson, az NVAPI-s extrák nélkül), amdgpu sysfs (terhelés, VRAM) + hwmon (edge / junction / memory, ventilátor, fogyasztás, órajelek), i915 / xe órajel | sysinfo: terhelés, memória; GPU hőfokok |
 | Tárolók | `/sys/block/*/stat`, `statvfs`, NVMe SMART napló ioctl (root), hwmon `nvme` / `drivetemp` | sysinfo: kötetek (foglaltság, olvasás / írás); SSD hőfok |
@@ -164,6 +166,7 @@ src/
   monitor.rs       háttérszál: mintavétel, min/max/átlag/előzmény, CSV napló
   config.rs        beállítások + nézet sablonok (ViewState)
   snapshot.rs      teljes hosszú PNG renderelés (tiny-skia + ab_glyph)
+  tray.rs          tálcacsempék (Windows, Linux) és a macOS menüsor-elem (tray-icon; a csempéket tiny-skia + ab_glyph rajzolja)
   crash/           Crash Watch: recorder.rs (fekete doboz), events.rs (Windows eseménynapló), journal.rs (Linux journal), diag.rs (macOS jelentések), analysis.rs (okok), report.rs (HTML), mod.rs (figyelő, session, panic hook)
   crash_view.rs    Crash Watch ablak
   update.rs        frissítéskeresés (GitHub Releases; WinHTTP vagy rustls), letöltés, SHA-256, exe / programfájl / app csere
