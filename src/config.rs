@@ -311,6 +311,10 @@ pub struct Config {
     pub language: crate::i18n::Lang,
     /// Sensor ids shown in the tray (Windows, Linux) or the menu bar (macOS), in order.
     pub tray: Vec<String>,
+    /// Tray tiles filled with the temperature color (off: colored digits on a dark tile).
+    pub tray_fill: bool,
+    /// Closing the window hides it while tray icons are shown.
+    pub tray_keep: bool,
 }
 
 impl Default for Config {
@@ -343,6 +347,8 @@ impl Default for Config {
             skip_version: None,
             language: crate::i18n::Lang::En,
             tray: Vec::new(),
+            tray_fill: true,
+            tray_keep: false,
         }
     }
 }

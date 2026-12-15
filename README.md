@@ -34,7 +34,7 @@
 | **Group headers** | Click: expand / collapse. **Shift+click: expand / collapse the same type in every device.** |
 | **Snapshot** 📷 | Renders the visible rows **at full length** (not just what fits on screen) onto a clean PNG card: logo, time, template name, mini graphs. Saved to `Pictures/DMonitor` and copied to the clipboard. `Ctrl+S` / `F12`, 1×/2×/3× resolution. |
 | **Favorites** ★ | Pin any sensor (double-click / right-click); favorites show at the top. |
-| **Tray / menu bar** | Right-click a temperature, load or power sensor → **Show in tray**. On Windows and Linux each sensor gets a small tile with its value in the threshold color; on macOS one menu bar item lists them (`CPU 58°  GPU 45°`). The values keep updating while the window is minimized. Click a tile to open DMonitor, right-click it to remove it or quit; Settings → *Tray* lists them. Windows puts new icons under the **^** arrow next to the clock at first: drag them onto the taskbar. |
+| **Tray / menu bar** | Right-click any temperature, load or power sensor → **Show in tray**, as many as you like. Each one becomes a small tile with its value, and the tile's color follows the temperature: cyan when cool, then green, yellow from *Warm from*, red from *Hot from* (load from 0 to 100 %). Windows and Linux show one icon per sensor, the macOS menu bar shows the tiles side by side. They keep updating while the window is minimized, and with **Keep running in the tray** closing the window only hides it. Click a tile to open DMonitor, right-click it to remove it or quit. Settings → *Tray* lists them with a live preview. Windows puts new icons under the **^** arrow next to the clock at first: drag them onto the taskbar (or use the *Taskbar settings…* button) and Windows keeps them there. |
 | **Detail graph** | Click a sensor for a large graph of the last 15 minutes, with hover values and Now / Min / Max / Avg. |
 | **Search** | `Ctrl+F`: filter by device, type or sensor name. |
 | **CSV logging** | `F5`: every sensor to CSV (`Documents/DMonitor/Logs`), Excel friendly. |
@@ -54,7 +54,7 @@
 | **Clocks, loads** | Per core and per thread, GPU engines | Per core and per thread, AMD / Intel / NVIDIA GPU | Per thread load, GPU load (the CPU's rated clock is in its tooltip) |
 | **Storage** | NVMe health (SMART), activity, rates, IOPS, latency, space | Activity, rates, IOPS, latency, space per mount; NVMe health (**root**) | Space and read / write rates per volume |
 | **Crash Watch** | Event Log: blue screens, shutdowns, app crashes, GPU resets, WHEA | systemd journal: kernel panics (pstore), unexpected shutdowns, core dumps, GPU hangs / Xid, MCE, OOM killer, I/O errors | Panic and crash reports, the kernel's "previous shutdown cause" |
-| **Tray** | Notification area, one tile per sensor | System tray (StatusNotifierItem: KDE and most desktops; GNOME with the AppIndicator extension), one tile per sensor | One menu bar item |
+| **Tray** | Notification area, one tile per sensor | System tray (StatusNotifierItem: KDE and most desktops; GNOME with the AppIndicator extension), one tile per sensor | Menu bar, the tiles side by side in one item |
 | **Self-update** | Swaps the exe | Replaces the binary (when its file is writable by you) | Swaps `DMonitor.app` |
 
 **Windows:** download and run, nothing to install (settings live next to the exe in portable mode, or in `%APPDATA%\DMonitor`). Code signing through [SignPath Foundation](https://signpath.org/) is being set up; until the first signed release, Windows shows a SmartScreen warning ("Unknown publisher") for the downloaded exe: click **More info → Run anyway**. Signed releases show **SignPath Foundation** as the publisher. See [Code signing and privacy](#code-signing-and-privacy).
@@ -166,7 +166,7 @@ src/
   monitor.rs       background thread: sampling, min/max/avg/history, CSV log
   config.rs        settings + view templates (ViewState)
   snapshot.rs      full-length PNG rendering (tiny-skia + ab_glyph)
-  tray.rs          tray tiles (Windows, Linux) and the macOS menu bar item (tray-icon; tiles drawn with tiny-skia + ab_glyph)
+  tray.rs          tray tiles (one icon each on Windows and Linux, one strip in the macOS menu bar; tray-icon, drawn with tiny-skia + ab_glyph)
   crash/           Crash Watch: recorder.rs (black box), events.rs (Windows Event Log), journal.rs (Linux journal), diag.rs (macOS reports), analysis.rs (causes), report.rs (HTML), mod.rs (watcher, session, panic hook)
   crash_view.rs    Crash Watch window
   update.rs        update check (GitHub Releases; WinHTTP or rustls), download, SHA-256, exe / binary / app swap

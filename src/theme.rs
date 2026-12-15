@@ -205,3 +205,97 @@ pub fn value_color(kind: SensorKind, v: f64, warn: f64, hot: f64) -> Color32 {
         _ => TEXT,
     }
 }
+
+// ------------------------------------------------------------------ tray tiles ----
+
+/// Tray tile without fill: the value in its colour on this dark square.
+pub const TILE_DARK: Color32 = Color32::from_rgb(0x0F, 0x13, 0x1B);
+/// Filled tile for values that have no hot / cold (power), or with coloring off.
+pub const TILE_NEUTRAL: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+/// Filled tile while the sensor has no value.
+pub const TILE_MISSING: Color32 = Color32::from_rgb(0x33, 0x41, 0x55);
+
+const COOL: Color32 = Color32::from_rgb(0x22, 0xD3, 0xEE);
+const LIME: Color32 = Color32::from_rgb(0xA3, 0xE6, 0x35);
+const ORANGE: Color32 = Color32::from_rgb(0xFB, 0x92, 0x3C);
+const DEEP_RED: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
+
+/// Fill color for a temperature (°C), following the "Warm from" / "Hot from" settings:
+/// cyan when cool, green, lime, yellow at warm, orange halfway, red at hot, deep red past it.
+pub fn temp_scale(v: f64, warn: f64, hot: f64) -> Color32 {
+    let hot = hot.max(warn + 1.0);
+    lerp_stops(&[(warn - 35.0, COOL), (warn - 20.0, OK), (warn - 10.0, LIME), (warn, WARN), ((warn + hot) / 2.0, ORANGE), (hot, HOT), (hot + 10.0, DEEP_RED)], v)
+}
+
+/// Fill color for a load percentage.
+pub fn load_scale(v: f64) -> Color32 {
+    lerp_stops(&[(0.0, COOL), (50.0, OK), (80.0, WARN), (90.0, ORANGE), (100.0, HOT)], v)
+}
+
+fn lerp_stops(stops: &[(f64, Color32)], v: f64) -> Color32 {
+    let (first, last) = (stops[0], stops[stops.len() - 1]);
+    if v.is_nan() || v <= first.0 {
+        return first.1;
+    }
+    if v >= last.0 {
+        return last.1;
+    }
+    for w in stops.windows(2) {
+        let ((a, ca), (b, cb)) = (w[0], w[1]);
+        if v <= b {
+            let k = ((v - a) / (b - a)) as f32;
+            let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
+            return Color32::from_rgb(mix(ca.r(), cb.r()), mix(ca.g(), cb.g()), mix(ca.b(), cb.b()));
+        }
+    }
+    last.1
+}
+
+/// Black or white, whichever reads better on `bg` (WCAG contrast).
+pub fn ink_on(bg: Color32) -> Color32 {
+    let lin = |c: u8| {
+        let c = c as f64 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let l = 0.2126 * lin(bg.r()) + 0.7152 * lin(bg.g()) + 0.0722 * lin(bg.b());
+    let (dark, light) = ((l + 0.05) / 0.05, 1.05 / (l + 0.05));
+    if dark >= light {
+        Color32::from_rgb(0x0A, 0x0D, 0x13)
+    } else {
+        Color32::WHITE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temperature_scale_follows_the_thresholds() {
+        assert_eq!(temp_scale(20.0, 75.0, 90.0), COOL);
+        assert_eq!(temp_scale(55.0, 75.0, 90.0), OK);
+        assert_eq!(temp_scale(75.0, 75.0, 90.0), WARN);
+        assert_eq!(temp_scale(90.0, 75.0, 90.0), HOT);
+        assert_eq!(temp_scale(120.0, 75.0, 90.0), DEEP_RED);
+        // Lower thresholds move the colors with them.
+        assert_eq!(temp_scale(60.0, 60.0, 70.0), WARN);
+        // Between two stops the color is in between.
+        let mid = temp_scale(60.0, 75.0, 90.0);
+        assert!(mid != OK && mid != LIME && mid.r() > OK.r() && mid.r() < LIME.r());
+        // Hot not above warm must not divide by zero.
+        assert_eq!(temp_scale(80.0, 80.0, 80.0), WARN);
+    }
+
+    #[test]
+    fn ink_reads_on_every_fill() {
+        for bg in [COOL, OK, LIME, WARN, ORANGE, HOT, TILE_NEUTRAL] {
+            assert_eq!(ink_on(bg), Color32::from_rgb(0x0A, 0x0D, 0x13), "{:?}", bg);
+        }
+        assert_eq!(ink_on(TILE_MISSING), Color32::WHITE);
+        assert_eq!(ink_on(TILE_DARK), Color32::WHITE);
+    }
+}

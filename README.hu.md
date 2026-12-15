@@ -34,7 +34,7 @@
 | **Csoport-fejléc** | Kattintás: nyit/csuk. **Shift+kattintás: ugyanazt a típust minden eszközben nyitja/csukja.** |
 | **Snapshot** 📷 | A látható sorokat **teljes hosszban** (nem csak a képernyőn látszó részt) szép PNG kártyára rendereli: logó, gépnév, idő, sablonnév, mini grafikonok. Mentés a `Képek/DMonitor` (`Pictures/DMonitor`) mappába és vágólapra. `Ctrl+S` / `F12`, 1×/2×/3× felbontás. |
 | **Kedvencek** ★ | Bármely szenzor kitűzhető (dupla katt / jobb klikk), a lista tetején jelenik meg. |
-| **Tálca / menüsor** | Hőmérséklet-, terhelés- vagy teljesítményszenzorra jobb klikk → **Megjelenítés a tálcán**. Windowson és Linuxon minden szenzor kap egy kis csempét az értékével, a küszöbök szerinti színnel; macOS-en egyetlen menüsor-elem mutatja őket (`CPU 58°  GPU 45°`). Az értékek akkor is frissülnek, ha az ablak le van kicsinyítve. A csempére kattintva megnyílik a DMonitor, jobb klikkel eltávolítható, vagy kiléphetsz; a Beállítások → *Tálca* listázza őket. A Windows az új ikonokat először az óra melletti **^** nyíl alá teszi: húzd őket a tálcára. |
+| **Tálca / menüsor** | Bármely hőmérséklet-, terhelés- vagy teljesítményszenzorra jobb klikk → **Megjelenítés a tálcán**, akár többre is. Mindegyik egy kis csempe lesz az értékével, és a csempe színe a hőfokot követi: hidegen cián, aztán zöld, a *Meleg ettől* értéktől sárga, a *Forró ettől* értéktől piros (a terhelés 0 és 100 % között). Windowson és Linuxon szenzoronként egy ikon, a macOS menüsorában a csempék egymás mellett. Lekicsinyített ablaknál is frissülnek, és az **Az ablak bezárása után is fusson a tálcán** opcióval a bezárás csak elrejti az ablakot. A csempére kattintva megnyílik a DMonitor, jobb klikkel eltávolítható, vagy kiléphetsz. A Beállítások → *Tálca* élő előnézettel listázza őket. A Windows az új ikonokat először az óra melletti **^** nyíl alá teszi: húzd őket a tálcára (vagy használd a *Tálcabeállítások…* gombot), és a Windows ott tartja őket. |
 | **Részletes grafikon** | Szenzorra kattintva alul nagy grafikon (utolsó 15 perc), hover-értékkel és Most/Min/Max/Átlag értékekkel. |
 | **Keresés** | `Ctrl+F`: szűrés eszköz-, típus- vagy szenzornévre. |
 | **CSV naplózás** | `F5`: minden szenzor CSV-be (`Dokumentumok/DMonitor/Logs`), Excel-barát. |
@@ -54,7 +54,7 @@
 | **Órajelek, terhelés** | Magonként és szálanként, GPU motorok | Magonként és szálanként, AMD / Intel / NVIDIA GPU | Szálankénti terhelés, GPU terhelés (a CPU névleges órajele a buboréksúgójában) |
 | **Tárolók** | NVMe állapot (SMART), aktivitás, sebesség, IOPS, késleltetés, foglaltság | Aktivitás, sebesség, IOPS, késleltetés, foglaltság csatolási pontonként; NVMe állapot (**root**) | Kötetenként foglaltság és olvasási / írási sebesség |
 | **Crash Watch** | Eseménynapló: kékhalál, leállás, programösszeomlás, GPU reset, WHEA | systemd journal: kernelpánik (pstore), váratlan leállás, core dump, GPU lefagyás / Xid, MCE, OOM killer, I/O hibák | Pánik- és összeomlás-jelentések, a kernel „előző leállás oka” bejegyzése |
-| **Tálca** | Értesítési terület, szenzoronként egy csempe | Rendszertálca (StatusNotifierItem: KDE és a legtöbb asztal; GNOME alatt az AppIndicator bővítménnyel), szenzoronként egy csempe | Egy menüsor-elem |
+| **Tálca** | Értesítési terület, szenzoronként egy csempe | Rendszertálca (StatusNotifierItem: KDE és a legtöbb asztal; GNOME alatt az AppIndicator bővítménnyel), szenzoronként egy csempe | Menüsor, a csempék egymás mellett egy elemben |
 | **Önfrissítés** | Kicseréli az exét | Kicseréli a programfájlt (ha a felhasználód írhatja) | Kicseréli a `DMonitor.app`-ot |
 
 **Windows:** letöltés után indítsd el, telepíteni nem kell (hordozható módban a beállítások az exe mellett vannak, egyébként a `%APPDATA%\DMonitor` mappában). A [SignPath Foundation](https://signpath.org/) általi kódaláírás beállítása folyamatban van; az első aláírt kiadásig a Windows SmartScreen figyelmeztetést mutat a letöltött exére („Ismeretlen közzétevő”): kattints a **További információ → Futtatás mindenképp** gombra. Az aláírt kiadásoknál a közzétevő **SignPath Foundation**. Részletek: [Kódaláírás és adatvédelem](#kódaláírás-és-adatvédelem).
@@ -166,7 +166,7 @@ src/
   monitor.rs       háttérszál: mintavétel, min/max/átlag/előzmény, CSV napló
   config.rs        beállítások + nézet sablonok (ViewState)
   snapshot.rs      teljes hosszú PNG renderelés (tiny-skia + ab_glyph)
-  tray.rs          tálcacsempék (Windows, Linux) és a macOS menüsor-elem (tray-icon; a csempéket tiny-skia + ab_glyph rajzolja)
+  tray.rs          tálcacsempék (Windowson és Linuxon egy-egy ikon, a macOS menüsorában egy sáv; tray-icon, tiny-skia + ab_glyph rajzolja)
   crash/           Crash Watch: recorder.rs (fekete doboz), events.rs (Windows eseménynapló), journal.rs (Linux journal), diag.rs (macOS jelentések), analysis.rs (okok), report.rs (HTML), mod.rs (figyelő, session, panic hook)
   crash_view.rs    Crash Watch ablak
   update.rs        frissítéskeresés (GitHub Releases; WinHTTP vagy rustls), letöltés, SHA-256, exe / programfájl / app csere

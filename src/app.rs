@@ -250,6 +250,8 @@ pub struct DMonitorApp {
     update_manual: bool,
     update_open: bool,
     tray: crate::tray::Tray,
+    /// "Quit" from the tray menu: let the window close even with "keep running in the tray".
+    quitting: bool,
 }
 
 const TEMPLATE_ICONS: &[&str] = &[
@@ -316,6 +318,7 @@ impl DMonitorApp {
             update_manual: false,
             update_open: false,
             tray: crate::tray::Tray::new(&cc.egui_ctx),
+            quitting: false,
         };
         if let Some(from) = UPDATED_FROM.get() {
             app.toast(tr!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
@@ -603,6 +606,7 @@ impl DMonitorApp {
     /// Values for the tray / menu bar, in the order they were added.
     fn tray_entries(&self, snap: &Snapshot) -> Vec<crate::tray::Entry> {
         let f = self.cfg.fahrenheit;
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
         self.cfg
             .tray
             .iter()
@@ -611,37 +615,56 @@ impl DMonitorApp {
                     let v = s.value.unwrap_or(0.0);
                     let d = s.unit.display_value(v, f);
                     let value = if s.unit == Unit::Watt && d < 9.95 { format!("{:.1}", d) } else { format!("{:.0}", d) };
-                    let unit = match s.unit {
-                        Unit::Celsius => "°",
-                        Unit::Percent => "%",
-                        Unit::Watt => " W",
-                        _ => "",
-                    };
-                    let c = self.color_for(s, v);
+                    let (bg, fg) = self.tray_colors(s, v);
                     crate::tray::Entry {
                         id: id.clone(),
-                        label: format!("{} {}{}", tray_short(hw.kind), value, unit),
                         value,
                         tooltip: format!("{}  ·  {}: {}", hw.name, s.name, self.fmt(s, Some(v))),
                         name: s.name.clone(),
-                        color: [c.r(), c.g(), c.b()],
+                        bg: rgb(bg),
+                        fg: rgb(fg),
                     }
                 }
                 found => {
                     let name = found.map(|(_, s)| s.name.clone()).unwrap_or_else(|| id.rsplit('/').next().unwrap_or(id).to_string());
-                    crate::tray::Entry { id: id.clone(), value: "–".into(), label: "–".into(), tooltip: name.clone(), name, color: [TEXT_DIM.r(), TEXT_DIM.g(), TEXT_DIM.b()] }
+                    let (bg, fg) = if self.cfg.tray_fill { (TILE_MISSING, theme::ink_on(TILE_MISSING)) } else { (TILE_DARK, TEXT_DIM) };
+                    crate::tray::Entry { id: id.clone(), value: "–".into(), tooltip: name.clone(), name, bg: rgb(bg), fg: rgb(fg) }
                 }
             })
             .collect()
     }
 
+    /// Tile and digit color. Filled: the tile takes the temperature (or load) color, as on
+    /// the scale set by "Warm from" / "Hot from". Not filled: the value's color on a dark tile.
+    fn tray_colors(&self, s: &Sensor, v: f64) -> (Color32, Color32) {
+        if !self.cfg.tray_fill {
+            return (TILE_DARK, self.color_for(s, v));
+        }
+        let bg = if !self.cfg.color_values {
+            TILE_NEUTRAL
+        } else {
+            match s.unit {
+                Unit::Celsius => theme::temp_scale(v, self.cfg.warn_temp, self.cfg.hot_temp),
+                Unit::Percent => theme::load_scale(v),
+                _ => TILE_NEUTRAL,
+            }
+        };
+        (bg, theme::ink_on(bg))
+    }
+
     fn tray_poll(&mut self, ctx: &egui::Context) {
+        // "Keep running in the tray": closing the window only hides it while an icon is there
+        // to bring it back (Quit in the tray menu still quits).
+        if ctx.input(|i| i.viewport().close_requested()) && self.cfg.tray_keep && self.tray.active() && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         let snap = self.monitor.snapshot();
         if snap.tick == 0 && !self.cfg.tray.is_empty() {
             return; // nothing sampled yet: wait instead of flashing "–"
         }
         let entries = self.tray_entries(&snap);
-        let px = (16.0 * ctx.native_pixels_per_point().unwrap_or(1.0)).round() as u32;
+        let px = crate::tray::icon_px(ctx.native_pixels_per_point().unwrap_or(1.0));
         for a in self.tray.update(entries, px) {
             match a {
                 crate::tray::Action::Show => {
@@ -653,7 +676,10 @@ impl DMonitorApp {
                     self.cfg.tray.retain(|x| *x != id);
                     self.mark_dirty();
                 }
-                crate::tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                crate::tray::Action::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
         }
     }
@@ -2189,15 +2215,21 @@ impl DMonitorApp {
             ui.label(RichText::new(text).size(11.0).color(TEXT_FAINT));
         };
         if self.cfg.tray.is_empty() {
-            ui.label(tr!("Right-click a temperature, load or power sensor and choose “{}”.", crate::tray::show_label()));
+            ui.label(tr!("Right-click a temperature, load or power sensor and choose “{}”. You can add several.", crate::tray::show_label()));
         } else {
+            // The same tiles as in the tray, live, so the colors can be judged here.
+            let entries = self.tray_entries(&self.snap);
             let mut remove = None;
-            for id in &self.cfg.tray {
-                let name = self.snap.find(id).map(|(hw, s)| format!("{}  ·  {}", hw.name, s.name)).unwrap_or_else(|| id.clone());
+            for e in &entries {
+                let name = self.snap.find(&e.id).map(|(hw, s)| format!("{}  ·  {}", hw.name, s.name)).unwrap_or_else(|| e.name.clone());
                 ui.horizontal(|ui| {
                     if small_button(ui, ph::X, crate::tray::remove_label()).clicked() {
-                        remove = Some(id.clone());
+                        remove = Some(e.id.clone());
                     }
+                    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 20.0), egui::Sense::hover());
+                    let c = |a: [u8; 3]| Color32::from_rgb(a[0], a[1], a[2]);
+                    ui.painter().rect_filled(rect, 5.0, c(e.bg));
+                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, &e.value, font_sb(12.0), c(e.fg));
                     ui.label(name);
                 });
             }
@@ -2207,8 +2239,19 @@ impl DMonitorApp {
             }
             faint(ui, &tr!("Add more by right-clicking a sensor and choosing “{}”.", crate::tray::show_label()));
         }
+        if ui.checkbox(&mut self.cfg.tray_fill, t("Color the whole tile by temperature (or load)")).changed() {
+            self.mark_dirty();
+        }
+        faint(ui, t("Cyan when cool, then green, yellow from “Warm from”, red from “Hot from”. Off: the number is colored on a dark tile."));
+        if ui.checkbox(&mut self.cfg.tray_keep, t("Keep running in the tray when the window is closed")).changed() {
+            self.mark_dirty();
+        }
+        faint(ui, t("Click a tile to bring the window back; “Quit DMonitor” in its menu quits."));
         if cfg!(windows) {
-            faint(ui, t("Windows puts new icons under the ^ arrow next to the clock: drag them onto the taskbar to keep them in view."));
+            faint(ui, t("Windows puts new icons under the ^ arrow next to the clock. To keep them on the taskbar, drag them there or switch them on under Taskbar settings → Other system tray icons."));
+            if ui.button(format!("{}  {}", ph::GEAR_SIX, t("Taskbar settings…"))).clicked() {
+                platform::open_path(std::path::Path::new("ms-settings:taskbar"));
+            }
         } else if cfg!(target_os = "linux") {
             faint(ui, t("Needs a desktop with tray icons (StatusNotifierItem). On GNOME, install the AppIndicator extension."));
         }
@@ -2510,19 +2553,6 @@ impl eframe::App for DMonitorApp {
 /// Sensors whose value fits a tray tile: temperatures, percentages and power.
 fn tray_capable(s: &Sensor) -> bool {
     matches!(s.unit, Unit::Celsius | Unit::Percent | Unit::Watt)
-}
-
-/// Device prefix in the macOS menu bar ("CPU 58°").
-fn tray_short(kind: HardwareKind) -> &'static str {
-    match kind {
-        HardwareKind::Mainboard => "MB",
-        HardwareKind::Cpu => "CPU",
-        HardwareKind::Memory => "RAM",
-        HardwareKind::Gpu => "GPU",
-        HardwareKind::Storage => t("Disk"),
-        HardwareKind::Battery => t("Bat"),
-        HardwareKind::Network => t("Net"),
-    }
 }
 
 fn first_char(s: &str) -> char {
