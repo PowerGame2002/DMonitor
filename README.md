@@ -2,10 +2,18 @@
 
 <h1 align="center">DMonitor</h1>
 <p align="center"><b>English</b> · <a href="README.hu.md">Magyar</a></p>
-<p align="center">A modern hardware sensor monitor for Windows, written in Rust. A clean tree view of every sensor, with saved templates, graphs and one-click snapshots.</p>
+<p align="center">A modern hardware sensor monitor for Windows, Linux and macOS, written in Rust. A clean tree view of every sensor, with saved templates, graphs and one-click snapshots.</p>
 
 <p align="center">
-  <a href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe"><b>⬇ Download (DMonitor.exe)</b></a>
+  <b>⬇ Download:</b>
+  <a href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe"><b>Windows</b></a> (DMonitor.exe)
+  &nbsp;·&nbsp;
+  <a href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor-linux-x86_64.tar.gz"><b>Linux</b></a> (x86_64)
+  &nbsp;·&nbsp;
+  <a href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor-macos.zip"><b>macOS</b></a> (Apple silicon + Intel)
+</p>
+<p align="center">
+  <a href="https://tothdavid201.github.io/DMonitor/">Website</a>
   &nbsp;·&nbsp;
   <a href="https://tothdavid201.github.io/DMonitor/">Website</a>
   &nbsp;·&nbsp;
@@ -24,15 +32,32 @@
 | **Templates** | Saved views: visible types, devices, order, expanded groups, hidden sensors and the column layout (order + width). One click or `Ctrl+1…9`. Built in: *All sensors, Temperatures, Thermals & Fans, Performance, GPU, Storage, Battery*. A `•` marks a modified template, with Save / Revert buttons. A startup template can be set. |
 | **Type chips** | Click: show / hide a type. **Shift/Ctrl+click or double-click: only this type, expanded in every device.** Right-click: expand / collapse everywhere. |
 | **Group headers** | Click: expand / collapse. **Shift+click: expand / collapse the same type in every device.** |
-| **Snapshot** 📷 | Renders the visible rows **at full length** (not just what fits on screen) onto a clean PNG card: logo, time, template name, mini graphs. Saved to `Pictures\DMonitor` and copied to the clipboard. `Ctrl+S` / `F12`, 1×/2×/3× resolution. |
+| **Snapshot** 📷 | Renders the visible rows **at full length** (not just what fits on screen) onto a clean PNG card: logo, time, template name, mini graphs. Saved to `Pictures/DMonitor` and copied to the clipboard. `Ctrl+S` / `F12`, 1×/2×/3× resolution. |
 | **Favorites** ★ | Pin any sensor (double-click / right-click); favorites show at the top. |
 | **Detail graph** | Click a sensor for a large graph of the last 15 minutes, with hover values and Now / Min / Max / Avg. |
 | **Search** | `Ctrl+F`: filter by device, type or sensor name. |
-| **CSV logging** | `F5`: every sensor to CSV (`Documents\DMonitor\Logs`), Excel friendly. |
+| **CSV logging** | `F5`: every sensor to CSV (`Documents/DMonitor/Logs`), Excel friendly. |
 | **Language** | English by default; switch to Hungarian in Settings → *Language* (instantly, no restart). Sensor names stay in English. |
 | **More** | Device summary in the device row (e.g. `70°C · 12% · 4.55 GHz · 16.6 W`), colored values with adjustable temperature thresholds, °C/°F, always on top, compact rows, copy as text (`Ctrl+Shift+C`), reset Min/Max (`Ctrl+R`), expand / collapse all (`Ctrl+E` / `Ctrl+Shift+E`), hidden devices / sensors. |
 
 ![Snapshot](docs/snapshot-temperatures.png)
+
+## Platforms
+
+| | Windows 10 / 11 (x64) | Linux (x86_64) | macOS 11+ (Apple silicon and Intel) |
+|---|---|---|---|
+| **Download** | [`DMonitor.exe`](https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe), a single portable exe | [`DMonitor-linux-x86_64.tar.gz`](https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor-linux-x86_64.tar.gz): binary, icon, `.desktop` file | [`DMonitor-macos.zip`](https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor-macos.zip): `DMonitor.app`, universal |
+| **Temperatures** | CPU per core (PawnIO), package, ACPI / ASUS EC, GPU, NVMe, battery | Every hwmon chip: CPU per core (coretemp / k10temp), GPU (amdgpu / NVML / nouveau), NVMe / SATA (drivetemp), Wi-Fi, ACPI, super-I/O, laptop EC | SMC (Intel) or IOHID sensors (Apple silicon): CPU / SoC dies, GPU, SSD, battery |
+| **Fans, voltages** | ASUS EC fans, NVIDIA GPU voltage | Every hwmon fan / voltage / current the kernel exposes | Fans (SMC) |
+| **Power** | CPU package / cores / GT / DRAM (RAPL), NVIDIA GPU | CPU package / cores / DRAM (RAPL, **root**), PL1 / PL2, AMD and NVIDIA GPU | Total system power (SMC, where the Mac reports it) |
+| **Clocks, loads** | Per core and per thread, GPU engines | Per core and per thread, AMD / Intel / NVIDIA GPU | Per thread load, average / max clock, GPU load |
+| **Storage** | NVMe health (SMART), activity, rates, IOPS, latency, space | Activity, rates, IOPS, latency, space per mount; NVMe health (**root**) | Space and read / write rates per volume |
+| **Crash Watch** | Event Log: blue screens, shutdowns, app crashes, GPU resets, WHEA | systemd journal: kernel panics (pstore), unexpected shutdowns, core dumps, GPU hangs / Xid, MCE, OOM killer, I/O errors | Panic and crash reports, the kernel's "previous shutdown cause" |
+| **Self-update** | Swaps the exe | Replaces the binary (when its file is writable by you) | Swaps `DMonitor.app` |
+
+**Linux:** unpack and run `./dmonitor` (X11 or Wayland, OpenGL). No driver and no root needed; root only adds CPU package power (the RAPL energy counters are root-only since Linux 5.10) and NVMe health: `sudo ./dmonitor --dump` shows them once. Crash Watch reads the system journal: on most distributions your user can (groups `systemd-journal`, `adm` or `wheel`), and only a persistent journal shows how the previous boot ended. `README.txt` in the archive shows how to add DMonitor to the app menu.
+
+**macOS:** unzip and move `DMonitor.app` to Applications. The app is not notarized by Apple (it is ad-hoc signed), so the first start needs **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*). No driver and no admin rights are used. Not available on macOS: CPU package power and per-core voltages (Apple exposes them only to `powermetrics`, which needs root), drive health (SMART), per-core temperatures on Intel Macs and the CPU clock of each core (macOS reports one nominal value on Apple silicon).
 
 ## Crash Watch ♥
 
@@ -45,16 +70,18 @@ While it runs, DMonitor keeps a **black box**: the last 10 minutes of every sens
 | **App crashes** | Live, every 5 s: `Application Error 1000`. App name, faulting module (e.g. an NVIDIA driver DLL), exception code with an explanation (`c0000005`, `c000001d`, …) |
 | **GPU driver resets** | `Display 4101`, `nvlddmkm` Xid, `LiveKernelEvent 141/117/1b0/193` |
 | **Hardware errors** | `WHEA-Logger` (fatal and corrected), firmware CPU throttling, low memory, disk errors |
-| **DMonitor's own crashes** | Panic hook and native exception filter, reported at the next start |
+| **DMonitor's own crashes** | Panic hook and native exception filter (signal handler on Linux / macOS), reported at the next start |
+
+On **Linux** the same reports come from the systemd journal: kernel panics kept in pstore, a previous boot that ended without a shutdown entry, `systemd-coredump` app crashes, GPU hangs (amdgpu / i915) and NVIDIA Xid errors, machine-check / EDAC hardware errors, CPU thermal throttling, the out-of-memory killer and disk I/O errors. On **macOS** they come from the panic and crash reports in `DiagnosticReports` and the "previous shutdown cause" the kernel logs at boot (power button, power loss, thermal protection, watchdog).
 
 Every incident gets a **report** (Crash Watch window + `report.html` + `sensors.csv`):
 * **Likely causes:** the meaning of the stop code or exception, plus sensor-based rules: CPU ≥ 95 °C, GPU ≥ 88 °C, SSD ≥ 72 °C, GPU thermal throttling or power limit, clock drops under load, full RAM / commit / VRAM, empty battery, stopped fan, load vs. idle pattern.
 * **Final readings:** last, max (last 30 s), max and average (5 minutes).
 * **Graphs** of the minutes before the incident.
 
-After a system crash the window opens by itself; live incidents raise a notification with a "View report" link. The ♥ button in the header turns red for new reports. Reports live in `%APPDATA%\DMonitor\crash\incidents`.
+After a system crash the window opens by itself; live incidents raise a notification with a "View report" link. The ♥ button in the header turns red for new reports. Reports live in the `crash/incidents` folder of the settings folder (see *Build and run*).
 
-## Sensor sources (no kernel driver needed)
+## Sensor sources on Windows (no kernel driver needed)
 
 | Device | Source | Data |
 |---|---|---|
@@ -71,11 +98,21 @@ After a system crash the window opens by itself; live incidents raise a notifica
 
 **Administrator mode:** DMonitor starts as administrator by default (UAC prompt) because the per-core CPU data needs it. Decline the prompt and it keeps running without admin rights; everything except PawnIO still works. Turn it off in Settings → *Hardware access* → "Always start as administrator", or use `--no-elevate`.
 
-**PawnIO:** a free, signed, open-source driver. If it is missing, Settings → *Hardware access* installs it with one button (`winget install namazso.PawnIO`). The status bar tells you when per-core temperatures are off. DMonitor ships the official `IntelMSR.bin` module ([PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, LGPL-2.1, license: `assets/pawnio/COPYING`) and only reads registers.
+**PawnIO:** a free, signed, open-source driver (Windows only). If it is missing, Settings → *Hardware access* installs it with one button (`winget install namazso.PawnIO`). The status bar tells you when per-core temperatures are off. DMonitor ships the official `IntelMSR.bin` module ([PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, LGPL-2.1, license: `assets/pawnio/COPYING`) and only reads registers.
+
+### Linux and macOS
+
+| Device | Linux | macOS |
+|---|---|---|
+| CPU | `/proc/stat`, cpufreq, topology (P/E cores), RAPL (`/sys/class/powercap`), hwmon `coretemp` / `k10temp` / `zenpower` | sysinfo: load per thread, clocks; IOHID / SMC temperatures |
+| Mainboard | hwmon: ACPI, PCH, super-I/O (`nct6775`, `it87`, …), laptop EC (`asus`, `thinkpad`, `dell_smm`, …); name from DMI | SMC fans and total power, other SMC / IOHID temperatures |
+| GPU | NVML (NVIDIA, same sensors as on Windows without the NVAPI extras), amdgpu sysfs (load, VRAM) + hwmon (edge / junction / memory, fan, power, clocks), i915 / xe clock | sysinfo: load, memory; GPU temperatures |
+| Storage | `/sys/block/*/stat`, `statvfs`, NVMe SMART log ioctl (root), hwmon `nvme` / `drivetemp` | sysinfo: volumes (space, read / write rates); SSD temperature |
+| Battery, memory, network | `starship-battery`, `/proc/meminfo`, `/proc/net/dev` | `starship-battery`, sysinfo |
 
 ## Updates
 
-At start (and once a day while running) DMonitor looks for the latest release on GitHub. When there is a newer one, a green **Update** button and a notification appear. **Install & restart** downloads the new `DMonitor.exe`, checks its size and SHA-256 (against GitHub's published digest), swaps the running exe and restarts. You can skip a version ("Skip this version") or turn the check off in Settings → *Updates*. The check is a single request to `api.github.com`; nothing about your PC is sent.
+At start (and once a day while running) DMonitor looks for the latest release on GitHub. When there is a newer one, a green **Update** button and a notification appear. **Install & restart** downloads the package for your system (`DMonitor.exe`, `DMonitor-linux-x86_64.tar.gz` or `DMonitor-macos.zip`), checks its size and SHA-256 (against GitHub's published digest), puts the new version in place (Windows: swaps the exe; Linux: replaces the binary in one atomic step; macOS: swaps `DMonitor.app`) and restarts. HTTPS uses WinHTTP on Windows and rustls elsewhere, and only `https://` addresses on GitHub are accepted. You can skip a version ("Skip this version") or turn the check off in Settings → *Updates*. The check is a single request to `api.github.com`; nothing about your PC is sent.
 
 **Publishing a new version** (for developers): one command sets the version in `Cargo.toml`, builds the exe, commits, tags, pushes and creates the GitHub release with `DMonitor.exe` attached:
 
@@ -83,11 +120,15 @@ At start (and once a day while running) DMonitor looks for the latest release on
 .\scripts\release.ps1 0.2.0 -Notes "- New: ...`n- Fixed: ..."
 ```
 
-Running copies of DMonitor offer the update at their next start (or within a day).
+Running copies of DMonitor offer the update at their next start (or within a day). The Linux and macOS packages are built, smoke-tested and attached to the release by GitHub Actions (`.github/workflows/build-unix.yml`, which the release workflow calls with the release tag). To build them yourself: `scripts/package-linux.sh` on Linux, `scripts/package-macos.sh` on a Mac.
 
 ### Limitations
 
-Not supported yet: SuperIO voltages / fans on desktop boards, GPU power rails (Core Power Supply / Frame Buffer / 8-PIN voltage and current), GPU Crossbar / System Domain clocks, IccMax, and per-core temperatures on AMD CPUs (that needs another PawnIO module). No SATA SMART attributes yet (NVMe only), and no AMD/Intel dGPU temperatures (load and memory only).
+Windows, not supported yet: SuperIO voltages / fans on desktop boards, GPU power rails (Core Power Supply / Frame Buffer / 8-PIN voltage and current), GPU Crossbar / System Domain clocks, IccMax, and per-core temperatures on AMD CPUs (that needs another PawnIO module). No SATA SMART attributes yet (NVMe only), and no AMD/Intel dGPU temperatures (load and memory only).
+
+Linux: sensors appear only for chips that have a kernel driver loaded (for desktop super-I/O chips you may need `sensors-detect` or the `nct6775` / `it87` module). No SATA SMART attributes, no NVAPI-only NVIDIA readings (hot spot, memory junction, core voltage), and Intel GPU load is not shown. The binary is x86_64 only for now.
+
+macOS: see *Platforms* above. The app is ad-hoc signed, not notarized.
 
 ## Build and run
 
@@ -96,14 +137,16 @@ cargo build --release
 .\target\release\dmonitor.exe
 ```
 
-* `dmonitor.exe --dump` / `--dump-file <file>`: print every sensor (to the console or a file), with PawnIO status and provider timings
-* `dmonitor.exe --no-elevate`: start without asking for admin rights
+On Linux and macOS: `cargo build --release && ./target/release/dmonitor` (Rust stable and a C compiler; no other packages needed).
+
+* `dmonitor --dump` / `--dump-file <file>`: print every sensor (to the console or a file), with the hardware access status (PawnIO, root-only readings) and provider timings
+* `dmonitor.exe --no-elevate`: start without asking for admin rights (Windows)
 * `dmonitor.exe --export-logo <dir>`: export the logo PNGs and `.ico`
 * `dmonitor.exe --check-update`: is there a newer release on GitHub?
 * `dmonitor.exe --install-update [--force]`: download and install the latest release without the UI
-* `dmonitor.exe --crash-analyze-days <n>`: report on the latest unexpected shutdown / blue screen of the last n days from the real event log (no sensor data)
+* `dmonitor.exe --crash-analyze-days <n>`: report on the latest unexpected shutdown / blue screen of the last n days from the real event log (no sensor data; Windows)
 
-Settings and templates live in `%APPDATA%\DMonitor\config.json`. **Portable mode** (Settings → Templates & data): with a `dmonitor.json` next to the exe the app uses that and writes nothing to `%APPDATA%`, handy on a USB stick.
+Settings and templates live in `config.json` in the settings folder: `%APPDATA%\DMonitor` on Windows, `~/.config/DMonitor` on Linux (`$XDG_CONFIG_HOME`), `~/Library/Application Support/DMonitor` on macOS. **Portable mode** (Settings → Templates & data): with a `dmonitor.json` next to the program the app uses that and writes nothing to the user folder, handy on a USB stick.
 
 ## Structure
 
@@ -111,18 +154,22 @@ Settings and templates live in `%APPDATA%\DMonitor\config.json`. **Portable mode
 src/
   main.rs          window, icon, CLI switches
   app.rs           the whole UI: tree table, template bar, type chips, graph, settings, shortcuts
-  theme.rs         dark theme, colors, Segoe UI + Phosphor icons
+  theme.rs         dark theme, colors, system UI font + Phosphor icons
+  fonts.rs         UI font per OS (Segoe UI, San Francisco, fontconfig's sans-serif), egui's font as fallback
+  platform.rs      OS helpers: admin / root, computer name, open a folder or a link
   i18n/            UI language: t() / tr!() lookup, Hungarian dictionaries (hu_ui.rs, hu_crash.rs)
   model.rs         Hardware → SensorGroup → Sensor model, units
   monitor.rs       background thread: sampling, min/max/avg/history, CSV log
   config.rs        settings + view templates (ViewState)
   snapshot.rs      full-length PNG rendering (tiny-skia + ab_glyph)
-  crash/           Crash Watch: recorder.rs (black box), events.rs (event log), analysis.rs (causes), report.rs (HTML), mod.rs (watcher, session, panic hook)
+  crash/           Crash Watch: recorder.rs (black box), events.rs (Windows Event Log), journal.rs (Linux journal), diag.rs (macOS reports), analysis.rs (causes), report.rs (HTML), mod.rs (watcher, session, panic hook)
   crash_view.rs    Crash Watch window
-  update.rs        update check (GitHub Releases, WinHTTP), download, SHA-256, exe swap
+  update.rs        update check (GitHub Releases; WinHTTP or rustls), download, SHA-256, exe / binary / app swap
   update_view.rs   update button, window and settings
   logo.rs          procedural logo (the app icon and the exe .ico are rendered from it, build.rs)
-  providers/       cpu (+ PawnIO MSR), system (ACPI + ASUS ATK), memory, gpu (DXGI/PDH/NVML/NVAPI), nvapi, pawnio, storage (NVMe SMART), battery, network, pdh, win
+  providers/       Windows: cpu (+ PawnIO MSR), system (ACPI + ASUS ATK), memory, gpu (DXGI/PDH/NVML/NVAPI), nvapi, pawnio, storage (NVMe SMART), network, pdh, win
+                   shared: battery, nvgpu (NVML sensors), procfs (Linux text parsers, unit-tested everywhere)
+                   linux/: cpu, memory, gpu, storage, network, hwmon    macos/: sysinfo provider, smc (fans, power)
 ```
 
-Renderer: eframe/egui **glow (OpenGL)**. wgpu was tried too, but with DX12 it used ~380 MB of memory because it creates a probe device on both GPUs. With OpenGL it is about 170 MB without NVML, and the exe is about 11 MB.
+Renderer: eframe/egui **glow (OpenGL)** on every OS. wgpu was tried too, but with DX12 it used ~380 MB of memory because it creates a probe device on both GPUs. With OpenGL it is about 170 MB without NVML, and the exe is about 11 MB.

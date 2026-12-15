@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DMonitor: every sensor, one click</title>
-<meta name="description" content="A hardware monitor for Windows, written in Rust: every sensor in one tree, saved templates, one-key snapshots and a crash recorder.">
+<meta name="description" content="A hardware monitor for Windows, Linux and macOS, written in Rust: every sensor in one tree, saved templates, one-key snapshots and a crash recorder.">
 <meta name="theme-color" content="#0A0D13">
 <meta property="og:title" content="DMonitor: every sensor, one click">
-<meta property="og:description" content="A hardware monitor for Windows, written in Rust: saved templates, one-key snapshots and a crash recorder.">
+<meta property="og:description" content="A hardware monitor for Windows, Linux and macOS, written in Rust: saved templates, one-key snapshots and a crash recorder.">
 <meta property="og:image" content="https://tothdavid201.github.io/DMonitor/screenshot.png">
 <meta property="og:type" content="website">
 <link rel="icon" type="image/svg+xml" href="logo.svg">
@@ -297,6 +297,12 @@ kbd { font: 600 11.5px/1 var(--mono); color: var(--text); background: var(--hw);
 .step b { display: block; font-size: 17px; font-weight: 600; margin-bottom: 3px; }
 .step span { color: var(--dim); font-size: 15px; }
 .dl-cta { display: flex; gap: 12px; flex-wrap: wrap; }
+.plats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-top: 18px; font: 500 12.5px var(--mono); color: var(--faint); }
+.plats a { color: var(--dim); border-bottom: 1px solid transparent; transition: color .2s, border-color .2s; }
+.plats a:hover { color: var(--text); border-bottom-color: currentColor; }
+.plats a.on { color: var(--accent); }
+.plats small { color: var(--faint); margin-left: 6px; }
+.pnote { margin-top: 12px; max-width: 560px; color: var(--faint); font-size: 13px; line-height: 1.55; }
 .win { position: relative; }
 .win img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 50px 110px -40px rgba(0, 0, 0, .95); }
 .upd { position: absolute; left: -7%; bottom: -9%; width: min(370px, 70%); padding: 18px 20px; border-radius: 14px; background: rgba(18, 23, 33, .97); border: 1px solid var(--border); box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .9); }
@@ -534,6 +540,13 @@ html.rm .ring, html.rm .live i, html.rm .d-g svg { animation: none; }
         <a class="btn cy big" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe"><svg class="dl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg><span><span data-t="dlLong"></span><small class="vtag">DMonitor.exe</small></span></a>
         <a class="btn big" href="https://github.com/tothdavid201/DMonitor/releases" data-t="allRel"></a>
       </div>
+      <div class="plats" id="plats" data-rv="up" data-d=".18">
+        <span data-t="plats"></span>
+        <a data-os="win" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor.exe">Windows<small>.exe</small></a>
+        <a data-os="linux" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor-linux-x86_64.tar.gz">Linux<small>x86_64 · .tar.gz</small></a>
+        <a data-os="mac" href="https://github.com/tothdavid201/DMonitor/releases/latest/download/DMonitor-macos.zip">macOS<small>.app · .zip</small></a>
+      </div>
+      <p class="pnote" data-rv="up" data-d=".2" data-t="pnote"></p>
     </div>
     <div class="win" data-rv="right" data-d=".06">
       <img src="img/app.webp" width="1716" height="939" alt="DMonitor main window" loading="lazy">
@@ -588,6 +601,8 @@ const T = {
     lSensors: 'SENSORS FOUND', lRead: 'Reading sensors…', lLive: 'Live.',
     navLbl: 'SECTIONS', nav0: 'Overview', nav1: 'Templates', nav2: 'Features', nav3: 'Crash Watch', nav4: 'Download',
     dlShort: 'Download', dlLong: 'Download for Windows', src: 'Source on GitHub', allRel: 'All releases', releases: 'Releases',
+    dlWin: 'Download for Windows', dlLin: 'Download for Linux', dlMac: 'Download for macOS', plats: 'All platforms:',
+    pnote: 'Linux: X11 or Wayland, no root needed (only CPU package power and NVMe health need it). macOS 11 or newer, Apple silicon and Intel: the app is not notarized yet, so open it the first time with right-click, Open. CPU power and drive health are not available on macOS.',
     h1a: 'Every sensor.', h1b: 'One click.',
     heroSub: 'DMonitor shows every sensor in your PC in one clean tree. Save the view you need, bring it back in one click, and put it on a PNG with one key.',
     ring: 'EVERY SENSOR · ONE CLICK · NO INSTALLER · ', types: 'TYPES', all: 'All',
@@ -603,11 +618,17 @@ const T = {
     details: 'DETAILS', thF: ['FEATURE', 'VALUE', 'HISTORY'],
     cKick: 'BLACK BOX · THE LAST TEN MINUTES', cCrash: 'Kernel-Power 41\nunexpected shutdown', cNote: 'Illustrative recording',
     ct1: 'Know why', ct2: 'it crashed.',
-    ctx: 'DMonitor keeps the last ten minutes of every sensor on disk and watches Windows for trouble. After a blue screen, a freeze or a driver reset, the report is waiting: the likely cause, the final temperatures and graphs of the minutes before.',
+    ctx: 'DMonitor keeps the last ten minutes of every sensor on disk and watches the system logs for trouble. After a blue screen or a kernel panic, a freeze or a driver reset, the report is waiting: the likely cause, the final temperatures and graphs of the minutes before.',
     pins: ['GPU temperature limit', 'Hot Spot 95 °C', 'LiveKernelEvent 1b0 · GPU driver reset'],
     finds: [['The graphics driver stopped responding', 'LiveKernelEvent 1b0 right before the shutdown.'], ['GPU Hot Spot reached 97 °C', 'In the last 30 seconds, under heavy load.'], ['GPU was thermally throttling', 'The temperature limit was active for six minutes.']],
     dt1: 'Running in', dt2: 'a minute.',
     s1t: 'Download', s1d: 'Grab DMonitor.exe from the latest release. No installer: put it wherever you like.',
+    s1dLin: 'Grab the Linux archive from the latest release and unpack it. No installer and no driver: ./dmonitor runs as it is.',
+    s1dMac: 'Grab DMonitor-macos.zip from the latest release, unzip it and move DMonitor.app to Applications.',
+    s2dLin: 'Start ./dmonitor as your normal user. The README.txt next to it shows how to add it to the app menu.',
+    s2dMac: 'The app is ad-hoc signed but not notarized yet, so the first start needs right-click, Open (or Privacy & Security, Open Anyway).',
+    s3tLin: 'Optional: root', s3dLin: 'CPU package power and NVMe health are root-only on Linux: sudo ./dmonitor --dump lists them once.',
+    s3tMac: 'Updates built in', s3dMac: 'DMonitor checks GitHub for new releases and swaps DMonitor.app in place after a SHA-256 check.',
     s2t: 'Start it', s2d: 'It starts as administrator for the per-core data. The exe is not code-signed yet, so SmartScreen may ask: More info, then Run anyway.',
     s3t: 'Optional: PawnIO', s3d: 'For per-core CPU temperatures, install the PawnIO driver with one button in Settings, Hardware access.',
     uk: 'UPDATE AVAILABLE', uv: 'SHA-256 verified · Install & restart',
@@ -617,6 +638,8 @@ const T = {
     lSensors: 'TALÁLT SZENZOR', lRead: 'Szenzorok olvasása…', lLive: 'Élő.',
     navLbl: 'SZAKASZOK', nav0: 'Áttekintés', nav1: 'Sablonok', nav2: 'Funkciók', nav3: 'Crash-figyelő', nav4: 'Letöltés',
     dlShort: 'Letöltés', dlLong: 'Letöltés Windowsra', src: 'Forráskód a GitHubon', allRel: 'Összes kiadás', releases: 'Kiadások',
+    dlWin: 'Letöltés Windowsra', dlLin: 'Letöltés Linuxra', dlMac: 'Letöltés macOS-re', plats: 'Minden platform:',
+    pnote: 'Linux: X11 vagy Wayland, root nem kell (csak a CPU package fogyasztásához és az NVMe állapothoz). macOS 11 vagy újabb, Apple silicon és Intel: az app még nincs notarizálva, ezért elsőre jobb klikk, Megnyitás kell. A CPU fogyasztása és a meghajtók állapota macOS-en nem érhető el.',
     h1a: 'Minden szenzor.', h1b: 'Egy kattintás.',
     heroSub: 'A DMonitor egyetlen áttekinthető fában mutatja a géped összes szenzorát. Mentsd el a nézetet, ami kell, hozd vissza egy kattintással, és egy gombbal tedd PNG-be.',
     ring: 'MINDEN SZENZOR · EGY KATTINTÁS · NINCS TELEPÍTŐ · ', types: 'TÍPUSOK', all: 'Mind',
@@ -632,11 +655,17 @@ const T = {
     details: 'RÉSZLETEK', thF: ['FUNKCIÓ', 'ÉRTÉK', 'ELŐZMÉNY'],
     cKick: 'FEKETE DOBOZ · AZ UTOLSÓ TÍZ PERC', cCrash: 'Kernel-Power 41\nváratlan leállás', cNote: 'Szemléltető felvétel',
     ct1: 'Tudd meg,', ct2: 'miért omlott össze.',
-    ctx: 'A DMonitor minden szenzor utolsó tíz percét a lemezen tartja, és figyeli a Windows eseményeit. Kékhalál, lefagyás vagy driver reset után a jelentés vár rád: a valószínű ok, a végső hőfokok és az utolsó percek grafikonjai.',
+    ctx: 'A DMonitor minden szenzor utolsó tíz percét a lemezen tartja, és figyeli a rendszer naplóit. Kékhalál vagy kernelpánik, lefagyás vagy driver reset után a jelentés vár rád: a valószínű ok, a végső hőfokok és az utolsó percek grafikonjai.',
     pins: ['GPU hőfoklimit', 'Hot Spot 95 °C', 'LiveKernelEvent 1b0 · GPU driver újraindult'],
     finds: [['A grafikus driver nem válaszolt', 'LiveKernelEvent 1b0 közvetlenül a leállás előtt.'], ['A GPU Hot Spot 97 °C-ig ment', 'Az utolsó 30 másodpercben, nagy terhelés mellett.'], ['A GPU hő miatt lassított', 'Hat percig aktív volt a hőfoklimit.']],
     dt1: 'Egy perc,', dt2: 'és fut.',
     s1t: 'Töltsd le', s1d: 'Töltsd le a DMonitor.exe-t a legújabb kiadásból. Nincs telepítő, bárhová teheted.',
+    s1dLin: 'Töltsd le a linuxos archívumot a legújabb kiadásból, és csomagold ki. Nincs telepítő és driver: a ./dmonitor így is fut.',
+    s1dMac: 'Töltsd le a DMonitor-macos.zip-et a legújabb kiadásból, csomagold ki, és tedd a DMonitor.app-ot az Alkalmazások mappába.',
+    s2dLin: 'Indítsd a ./dmonitor-t a saját felhasználóddal. A mellette lévő README.txt leírja, hogyan kerül az alkalmazásmenübe.',
+    s2dMac: 'Az app ad-hoc aláírt, de még nincs notarizálva, ezért az első indításhoz jobb klikk, Megnyitás kell (vagy Adatvédelem és biztonság, Megnyitás mindenképp).',
+    s3tLin: 'Opcionális: root', s3dLin: 'Linuxon a CPU package fogyasztása és az NVMe állapot csak rootként olvasható: a sudo ./dmonitor --dump egyszer kilistázza.',
+    s3tMac: 'Beépített frissítés', s3dMac: 'A DMonitor a GitHubon keresi az új kiadást, és SHA-256 ellenőrzés után a helyén cseréli a DMonitor.app-ot.',
     s2t: 'Indítsd el', s2d: 'Rendszergazdaként indul a magonkénti adatok miatt. Az exe még nincs aláírva, így a SmartScreen rákérdezhet: További információ, majd Futtatás mindenképp.',
     s3t: 'Opcionális: PawnIO', s3d: 'A magonkénti CPU hőfokhoz telepítsd a PawnIO drivert egy gombbal: Beállítások, Hardverhozzáférés.',
     uk: 'FRISSÍTÉS ELÉRHETŐ', uv: 'SHA-256 ellenőrizve · Telepítés és újraindítás',
@@ -664,6 +693,24 @@ const FEAT = [
 ];
 let L = html.lang === 'hu' ? 'hu' : 'en';
 const t = k => T[L][k];
+/* the visitor's system picks the main download; every platform stays one click away */
+const OS = (() => {
+  const ua = navigator.userAgent || '', p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || ua).toLowerCase();
+  if (/mac|iphone|ipad/.test(p)) return 'mac';
+  if (/linux|x11|cros/.test(p) && !/android/i.test(ua)) return 'linux';
+  return 'win';
+})();
+const REL = 'https://github.com/tothdavid201/DMonitor/releases/latest/download/';
+const ASSET = { win: 'DMonitor.exe', linux: 'DMonitor-linux-x86_64.tar.gz', mac: 'DMonitor-macos.zip' }[OS];
+for (const l of ['en', 'hu']) {
+  const o = T[l];
+  o.dlLong = o[{ win: 'dlWin', linux: 'dlLin', mac: 'dlMac' }[OS]];
+  if (OS === 'linux') { o.s1d = o.s1dLin; o.s2d = o.s2dLin; o.s3t = o.s3tLin; o.s3d = o.s3dLin; }
+  if (OS === 'mac') { o.s1d = o.s1dMac; o.s2d = o.s2dMac; o.s3t = o.s3tMac; o.s3d = o.s3dMac; }
+}
+document.querySelectorAll('a[href="' + REL + 'DMonitor.exe"]').forEach(a => { if (!a.dataset.os) a.href = REL + ASSET; });
+document.querySelectorAll('.plats a').forEach(a => a.classList.toggle('on', a.dataset.os === OS));
+document.querySelectorAll('.vtag').forEach(v => { v.textContent = ASSET; });
 
 /* ------------------------------------------------------------ data ---- */
 const ROWS = [];          // every wall row
@@ -1214,8 +1261,8 @@ $$('.lang button').forEach(b => b.addEventListener('click', () => applyLang(b.da
 fetch('https://api.github.com/repos/tothdavid201/DMonitor/releases/latest').then(r => r.ok ? r.json() : null).then(r => {
   if (!r || !r.tag_name) return;
   $('#ver').textContent = r.tag_name;
-  const exe = (r.assets || []).find(a => /\.exe$/i.test(a.name));
-  $$('.vtag').forEach(v => v.textContent = 'DMonitor.exe · ' + r.tag_name + (exe ? ' · ' + (exe.size / 1048576).toFixed(1) + ' MB' : ''));
+  const pkg = (r.assets || []).find(a => a.name === ASSET);
+  $$('.vtag').forEach(v => v.textContent = ASSET + ' · ' + r.tag_name + (pkg ? ' · ' + (pkg.size / 1048576).toFixed(1) + ' MB' : ''));
 }).catch(() => {});
 
 /* ------------------------------------------------------------ boot / loader ---- */
