@@ -82,6 +82,8 @@ struct Shown {
 pub struct Tray {
     rx: Receiver<Event>,
     shown: Vec<Shown>,
+    /// The DMonitor logo, for "keep running in the tray" while no sensor is pinned.
+    app_icon: Option<(TrayIcon, (crate::i18n::Lang, u32))>,
     font: Option<ab_glyph::FontArc>,
     pub error: Option<String>,
     /// After a failed create (no tray host, no D-Bus session), wait before trying again.
@@ -103,17 +105,18 @@ impl Tray {
             let _ = tx.send(Event::Menu(e.id.0));
             c.request_repaint();
         })));
-        Self { rx, shown: Vec::new(), font: None, error: None, retry_at: None }
+        Self { rx, shown: Vec::new(), app_icon: None, font: None, error: None, retry_at: None }
     }
 
     /// Some icon is in the tray (so a hidden window can be brought back from it).
     pub fn active(&self) -> bool {
-        !self.shown.is_empty()
+        !self.shown.is_empty() || self.app_icon.is_some()
     }
 
     /// Bring the icons in line with `entries` and return what the user clicked.
-    /// `icon_px` comes from [`icon_px`].
-    pub fn update(&mut self, entries: Vec<Entry>, icon_px: u32) -> Vec<Action> {
+    /// `icon_px` comes from [`icon_px`]. With `app_icon`, the DMonitor logo stands in the tray
+    /// while no sensor is pinned.
+    pub fn update(&mut self, entries: Vec<Entry>, icon_px: u32, app_icon: bool) -> Vec<Action> {
         let mut actions = Vec::new();
         while let Ok(e) = self.rx.try_recv() {
             match e {
@@ -133,12 +136,51 @@ impl Tray {
                 self.error = Some("no usable font".into());
             }
         }
+        let logo = app_icon && entries.is_empty();
         self.sync(entries, icon_px);
+        self.sync_app_icon(logo, icon_px);
         actions
     }
 
+    fn sync_app_icon(&mut self, want: bool, icon_px: u32) {
+        if !want {
+            self.app_icon = None;
+            return;
+        }
+        let style = (crate::i18n::get(), icon_px);
+        if let Some((icon, old)) = self.app_icon.as_mut() {
+            if old.1 != icon_px {
+                if let Some(i) = logo_icon(icon_px) {
+                    let _ = icon.set_icon(Some(i));
+                }
+            }
+            if old.0 != style.0 {
+                icon.set_menu(Some(Box::new(menu(&[]))));
+                let _ = icon.set_tooltip(Some("DMonitor"));
+            }
+            *old = style;
+            return;
+        }
+        if !self.may_create() {
+            return;
+        }
+        let Some(logo) = logo_icon(icon_px) else { return };
+        let built = TrayIconBuilder::new()
+            .with_id("dm:app")
+            .with_icon(logo)
+            .with_tooltip("DMonitor")
+            .with_menu(Box::new(menu(&[])))
+            .with_menu_on_left_click(cfg!(target_os = "macos"))
+            .build();
+        if let Some(icon) = self.created(built) {
+            #[cfg(windows)]
+            allow_clicks_when_elevated(&icon);
+            self.app_icon = Some((icon, style));
+        }
+    }
+
     fn may_create(&self) -> bool {
-        self.font.is_some() && self.retry_at.is_none_or(|t| std::time::Instant::now() >= t)
+        self.retry_at.is_none_or(|t| std::time::Instant::now() >= t)
     }
 
     fn created(&mut self, result: Result<TrayIcon, tray_icon::Error>) -> Option<TrayIcon> {
@@ -266,7 +308,9 @@ fn menu(entries: &[Entry]) -> Menu {
     for e in entries {
         let _ = m.append(&MenuItem::with_id(format!("{}{}", REMOVE, e.id), format!("{}: {}", remove_label(), e.name), true, None));
     }
-    let _ = m.append(&PredefinedMenuItem::separator());
+    if !entries.is_empty() {
+        let _ = m.append(&PredefinedMenuItem::separator());
+    }
     let _ = m.append(&MenuItem::with_id(QUIT, t("Quit DMonitor"), true, None));
     m
 }
@@ -296,6 +340,16 @@ fn load_font() -> Option<ab_glyph::FontArc> {
         let bytes: &[u8] = (*fd.font).as_ref();
         ab_glyph::FontArc::try_from_vec(bytes.to_vec()).ok()
     })
+}
+
+/// The app's own logo at tray size.
+fn logo_icon(size: u32) -> Option<tray_icon::Icon> {
+    let size = size.clamp(16, 64);
+    let rgba = crate::logo::rgba(&crate::logo::render(size, true));
+    #[cfg(target_os = "macos")]
+    return tray_icon::Icon::from_rgba_with_scale(rgba, size, size, (size as f64 / 18.0).clamp(1.0, 4.0)).ok();
+    #[cfg(not(target_os = "macos"))]
+    tray_icon::Icon::from_rgba(rgba, size, size).ok()
 }
 
 #[cfg(not(target_os = "macos"))]

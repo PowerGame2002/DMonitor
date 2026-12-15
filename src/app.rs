@@ -252,6 +252,9 @@ pub struct DMonitorApp {
     tray: crate::tray::Tray,
     /// "Quit" from the tray menu: let the window close even with "keep running in the tray".
     quitting: bool,
+    /// The window is hidden in the tray.
+    in_tray: bool,
+    tray_shown_at: Option<Instant>,
 }
 
 const TEMPLATE_ICONS: &[&str] = &[
@@ -319,6 +322,8 @@ impl DMonitorApp {
             update_open: false,
             tray: crate::tray::Tray::new(&cc.egui_ctx),
             quitting: false,
+            in_tray: false,
+            tray_shown_at: None,
         };
         if let Some(from) = UPDATED_FROM.get() {
             app.toast(tr!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
@@ -653,11 +658,20 @@ impl DMonitorApp {
     }
 
     fn tray_poll(&mut self, ctx: &egui::Context) {
-        // "Keep running in the tray": closing the window only hides it while an icon is there
-        // to bring it back (Quit in the tray menu still quits).
-        if ctx.input(|i| i.viewport().close_requested()) && self.cfg.tray_keep && self.tray.active() && !self.quitting {
+        // "Keep running in the tray": closing or minimizing the window hides it while an icon
+        // is there to bring it back (Quit in the tray menu still quits).
+        let keep = self.cfg.tray_keep && self.tray.active() && !self.quitting;
+        let (close, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized == Some(true)));
+        if keep && close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.in_tray = true;
+        }
+        // A second's grace after "Open" so the restore is not read as a new minimize.
+        let settled = self.tray_shown_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1));
+        if keep && minimized && !self.in_tray && settled {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.in_tray = true;
         }
         let snap = self.monitor.snapshot();
         if snap.tick == 0 && !self.cfg.tray.is_empty() {
@@ -665,12 +679,14 @@ impl DMonitorApp {
         }
         let entries = self.tray_entries(&snap);
         let px = crate::tray::icon_px(ctx.native_pixels_per_point().unwrap_or(1.0));
-        for a in self.tray.update(entries, px) {
+        for a in self.tray.update(entries, px, self.cfg.tray_keep) {
             match a {
                 crate::tray::Action::Show => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.in_tray = false;
+                    self.tray_shown_at = Some(Instant::now());
                 }
                 crate::tray::Action::Remove(id) => {
                     self.cfg.tray.retain(|x| *x != id);
@@ -2215,7 +2231,7 @@ impl DMonitorApp {
             ui.label(RichText::new(text).size(11.0).color(TEXT_FAINT));
         };
         if self.cfg.tray.is_empty() {
-            ui.label(tr!("Right-click a temperature, load or power sensor and choose “{}”. You can add several.", crate::tray::show_label()));
+            ui.label(tr!("Pick sensors below, or right-click one in the list and choose “{}”. You can add several.", crate::tray::show_label()));
         } else {
             // The same tiles as in the tray, live, so the colors can be judged here.
             let entries = self.tray_entries(&self.snap);
@@ -2237,16 +2253,42 @@ impl DMonitorApp {
                 self.cfg.tray.retain(|x| *x != id);
                 self.mark_dirty();
             }
-            faint(ui, &tr!("Add more by right-clicking a sensor and choosing “{}”.", crate::tray::show_label()));
+        }
+        // Picker: every sensor that fits a tile, temperatures first, with its value now.
+        let mut add = None;
+        egui::ComboBox::from_id_salt("tray-add")
+            .selected_text(format!("{}  {}", ph::PLUS, t("Add a sensor…")))
+            .width(320.0)
+            .height(360.0)
+            .show_ui(ui, |ui| {
+                for temps in [true, false] {
+                    for hw in &self.snap.hardware {
+                        for g in &hw.groups {
+                            for s in g.sensors.iter().flat_map(|s| std::iter::once(s).chain(s.children.iter())) {
+                                if !tray_capable(s) || (s.unit == Unit::Celsius) != temps || self.cfg.tray.contains(&s.id) {
+                                    continue;
+                                }
+                                let label = format!("{}  ·  {}   {}", short_hw(&hw.name), s.name, self.fmt(s, s.value));
+                                if ui.selectable_label(false, label).clicked() {
+                                    add = Some(s.id.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        if let Some(id) = add {
+            self.cfg.tray.push(id);
+            self.mark_dirty();
         }
         if ui.checkbox(&mut self.cfg.tray_fill, t("Color the whole tile by temperature (or load)")).changed() {
             self.mark_dirty();
         }
         faint(ui, t("Cyan when cool, then green, yellow from “Warm from”, red from “Hot from”. Off: the number is colored on a dark tile."));
-        if ui.checkbox(&mut self.cfg.tray_keep, t("Keep running in the tray when the window is closed")).changed() {
+        if ui.checkbox(&mut self.cfg.tray_keep, t("Keep running in the tray (closing or minimizing hides the window there)")).changed() {
             self.mark_dirty();
         }
-        faint(ui, t("Click a tile to bring the window back; “Quit DMonitor” in its menu quits."));
+        faint(ui, t("With no sensor picked, the DMonitor icon stands in the tray. Click an icon to bring the window back; “Quit DMonitor” in its menu quits."));
         if cfg!(windows) {
             faint(ui, t("Windows puts new icons under the ^ arrow next to the clock. To keep them on the taskbar, drag them there or switch them on under Taskbar settings → Other system tray icons."));
             if ui.button(format!("{}  {}", ph::GEAR_SIX, t("Taskbar settings…"))).clicked() {
