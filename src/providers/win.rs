@@ -76,15 +76,27 @@ pub fn restart_elevated() -> bool {
 
 /// Relaunch elevated with the given arguments. False if the UAC prompt was declined.
 pub fn restart_elevated_with(args: &[String]) -> bool {
-    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOZONECHECKS, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let Ok(exe) = std::env::current_exe() else { return false };
     let exe = HSTRING::from(exe.as_os_str());
     let verb = HSTRING::from("runas");
     let params = args.iter().map(|a| if a.contains(' ') { format!("\"{}\"", a) } else { a.clone() }).collect::<Vec<_>>().join(" ");
     let params = HSTRING::from(params);
-    let r = unsafe { ShellExecuteW(None, &verb, &exe, &params, PCWSTR::null(), SW_SHOWNORMAL) };
-    r.0 as isize > 32
+    // This running process already passed Windows' download check (SmartScreen / zone check)
+    // for this very file, so our own elevated relaunch skips the zone check instead of
+    // showing the same warning a second time. The UAC prompt itself still appears.
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOZONECHECKS | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // Fails (false) when the UAC prompt is declined; the app then simply runs without admin.
+    unsafe { ShellExecuteExW(&mut info).is_ok() }
 }
 
 /// Open a folder (or select a file) in Explorer.
