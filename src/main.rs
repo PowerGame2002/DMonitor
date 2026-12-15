@@ -5,9 +5,11 @@ mod i18n;
 mod app;
 mod config;
 mod crash;
+mod fonts;
 mod logo;
 mod model;
 mod monitor;
+mod platform;
 mod providers;
 mod snapshot;
 mod theme;
@@ -15,6 +17,11 @@ mod update;
 
 use eframe::egui;
 
+/// Release builds on Windows use the GUI subsystem; elsewhere stdout is always there.
+#[cfg(not(windows))]
+fn attach_console() {}
+
+#[cfg(windows)]
 fn attach_console() {
     use windows::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
     // Release builds use the GUI subsystem; attach to the parent console unless output is redirected.
@@ -60,8 +67,9 @@ fn dump(file: Option<std::path::PathBuf>) {
             }
         }
     }
-    let _ = writeln!(out, "\nAdministrator: {}", providers::win::is_elevated());
-    let _ = writeln!(out, "PawnIO: {}", providers::pawnio::status());
+    let _ = writeln!(out, "\nOS: {} {}", std::env::consts::OS, std::env::consts::ARCH);
+    let _ = writeln!(out, "{}: {}", if cfg!(windows) { "Administrator" } else { "Root" }, platform::is_elevated());
+    let _ = writeln!(out, "{}", providers::access_status());
     let _ = writeln!(out, "\nProvider timings:");
     for t in timings {
         let _ = writeln!(out, "  {}", t);
@@ -99,10 +107,13 @@ fn main() -> eframe::Result {
     if let Some(i) = args.iter().position(|a| a == "--crash-analyze-days") {
         attach_console();
         let days = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(30);
+        #[cfg(windows)]
         match crash::analyze_history(days) {
             Some(p) => println!("Report: {}", p.display()),
             None => println!("No unexpected shutdown or blue screen in the last {} days.", days),
         }
+        #[cfg(not(windows))]
+        println!("--crash-analyze-days reads the Windows Event Log and is available on Windows only ({} days requested).", days);
         return Ok(());
     }
     if args.iter().any(|a| a == "--check-update") {
@@ -129,8 +140,9 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    // Start elevated by default: per-core CPU sensors need administrator rights.
+    // Windows: start elevated by default, as per-core CPU sensors need administrator rights.
     // If the UAC prompt is declined, DMonitor simply continues without them.
+    #[cfg(windows)]
     if !args.iter().any(|a| a == "--no-elevate") && !providers::win::is_elevated() && config::Config::load().run_as_admin {
         let mut pass: Vec<String> = args.iter().skip(1).cloned().collect();
         pass.push("--no-elevate".into()); // never loop

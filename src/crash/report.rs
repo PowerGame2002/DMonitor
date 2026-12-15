@@ -127,7 +127,7 @@ footer{{color:var(--faint);font-size:12px;margin-top:26px;text-align:right}}
         let _ = write!(
             s,
             "<div class=\"card\"><h2>{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th></tr>",
-            esc(t("Windows events")),
+            esc(if cfg!(windows) { t("Windows events") } else { t("System log events") }),
             esc(t("Time")),
             esc(t("Source")),
             esc(t("Details"))

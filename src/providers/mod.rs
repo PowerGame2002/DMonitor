@@ -2,16 +2,40 @@
 //! freshly-read `Hardware` entries every tick.
 
 pub mod battery;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod nvgpu;
+
+// Windows: PDH counters, vendor interfaces (ATK ACPI, NVAPI), PawnIO and storage IOCTLs.
+#[cfg(windows)]
 pub mod cpu;
+#[cfg(windows)]
 pub mod gpu;
+#[cfg(windows)]
 pub mod memory;
+#[cfg(windows)]
 pub mod network;
+#[cfg(windows)]
 pub mod nvapi;
+#[cfg(windows)]
 pub mod pawnio;
+#[cfg(windows)]
 pub mod pdh;
+#[cfg(windows)]
 pub mod storage;
+#[cfg(windows)]
 pub mod system;
+#[cfg(windows)]
 pub mod win;
+
+// Linux: /proc, /sys (hwmon, cpufreq, powercap, block, drm) and NVML.
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(any(target_os = "linux", test))]
+pub mod procfs;
+
+// macOS: sysinfo (CPU, memory, disks, network, GPU, SMC / IOHID temperatures) and SMC fans.
+#[cfg(target_os = "macos")]
+pub mod macos;
 
 use crate::model::Hardware;
 
@@ -23,6 +47,7 @@ pub struct ProviderOptions {
     pub nvml: bool,
 }
 
+#[cfg(windows)]
 pub fn create_all(opts: &ProviderOptions) -> Vec<Box<dyn Provider>> {
     vec![
         Box::new(system::SystemProvider::new()),
@@ -33,6 +58,40 @@ pub fn create_all(opts: &ProviderOptions) -> Vec<Box<dyn Provider>> {
         Box::new(battery::BatteryProvider::new()),
         Box::new(network::NetworkProvider::new()),
     ]
+}
+
+#[cfg(target_os = "linux")]
+pub fn create_all(opts: &ProviderOptions) -> Vec<Box<dyn Provider>> {
+    linux::create_all(opts.nvml)
+}
+
+#[cfg(target_os = "macos")]
+pub fn create_all(_opts: &ProviderOptions) -> Vec<Box<dyn Provider>> {
+    macos::create_all()
+}
+
+/// One line for `--dump` and the settings page about optional hardware access.
+pub fn access_status() -> String {
+    #[cfg(windows)]
+    {
+        format!("PawnIO: {}", pawnio::status())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::access_status()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::access_status()
+    }
+}
+
+#[cfg(any(unix, test))]
+/// Sort key that puts `hwmon10` after `hwmon9` and "Sensor 10" after "Sensor 9".
+pub fn natural_key(s: &str) -> (String, u64) {
+    let digits: String = s.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+    let head = s[..s.len() - digits.len()].to_string();
+    (head, digits.parse().unwrap_or(0))
 }
 
 /// Merge entries that share an id (lets several providers contribute to one device).

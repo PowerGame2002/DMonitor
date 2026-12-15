@@ -28,7 +28,8 @@ pub enum IncidentKind {
 impl IncidentKind {
     pub fn label(self) -> &'static str {
         t(match self {
-            IncidentKind::SystemCrash => "Blue screen",
+            IncidentKind::SystemCrash if cfg!(windows) => "Blue screen",
+            IncidentKind::SystemCrash => "Kernel panic",
             IncidentKind::UnexpectedShutdown => "Unexpected shutdown",
             IncidentKind::HardwareError => "Hardware error",
             IncidentKind::AppCrash => "App crash",
@@ -111,6 +112,30 @@ pub enum Ev {
     CpuLimited,
     LowMemory,
     DiskError { provider: String, id: u32 },
+    // Linux and macOS (synthetic events from the journal / diagnostic reports):
+    KernelPanic { text: String },
+    GpuHang { driver: String, text: String },
+    OomKill { process: String },
+    CoreDump { app: String, signal: String },
+    /// macOS "Previous shutdown cause" (5 = normal shutdown).
+    MacShutdown { code: i32 },
+}
+
+/// Provider names and ids of the events the Linux and macOS log readers produce.
+pub mod unix_ids {
+    pub const PROVIDER: &str = "dmonitor-syslog";
+    pub const MCE_CORRECTED: u32 = 1;
+    pub const MCE_FATAL: u32 = 2;
+    pub const NV_XID: u32 = 3;
+    pub const GPU_HANG: u32 = 4;
+    pub const THROTTLE: u32 = 5;
+    pub const OOM: u32 = 6;
+    pub const DISK_ERROR: u32 = 7;
+    pub const PANIC: u32 = 8;
+    pub const CORE_DUMP: u32 = 9;
+    pub const CLEAN_SHUTDOWN: u32 = 10;
+    pub const UNEXPECTED_SHUTDOWN: u32 = 11;
+    pub const MAC_SHUTDOWN_CAUSE: u32 = 12;
 }
 
 pub fn classify(e: &WinEvent) -> Option<Ev> {
@@ -156,15 +181,87 @@ pub fn classify(e: &WinEvent) -> Option<Ev> {
         ("microsoft-windows-resource-exhaustion-detector", 2004) => Ev::LowMemory,
         ("disk", id) | ("stornvme", id) if matches!(id, 7 | 11 | 51 | 153) => Ev::DiskError { provider: p.to_string(), id },
         ("ntfs", 55) => Ev::DiskError { provider: p.to_string(), id: 55 },
+        (unix_ids::PROVIDER, id) => {
+            use unix_ids::*;
+            let text = || e.get("text").unwrap_or("").to_string();
+            match id {
+                MCE_CORRECTED => Ev::Whea { fatal: false, detail: text() },
+                MCE_FATAL => Ev::Whea { fatal: true, detail: text() },
+                NV_XID => Ev::GpuXid { provider: "NVRM Xid".into(), id: e.get("xid").and_then(|v| v.parse().ok()).unwrap_or(0) },
+                GPU_HANG => Ev::GpuHang { driver: e.get("driver").unwrap_or("GPU").to_string(), text: text() },
+                THROTTLE => Ev::CpuLimited,
+                OOM => Ev::OomKill { process: e.get("process").unwrap_or("?").to_string() },
+                DISK_ERROR => Ev::DiskError { provider: e.get("device").unwrap_or("disk").to_string(), id: 0 },
+                PANIC => Ev::KernelPanic { text: text() },
+                CORE_DUMP => Ev::CoreDump { app: e.get("app").unwrap_or("?").to_string(), signal: e.get("signal").unwrap_or("").to_string() },
+                CLEAN_SHUTDOWN => Ev::CleanShutdown,
+                UNEXPECTED_SHUTDOWN => Ev::UnexpectedShutdownLogged,
+                MAC_SHUTDOWN_CAUSE => {
+                    let code = e.get("code").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    if code == 5 {
+                        Ev::CleanShutdown
+                    } else {
+                        Ev::MacShutdown { code }
+                    }
+                }
+                _ => return None,
+            }
+        }
         _ => return None,
     })
+}
+
+fn hw_error_title() -> &'static str {
+    if cfg!(windows) {
+        t("Fatal hardware error (WHEA)")
+    } else {
+        t("Fatal hardware error (machine check)")
+    }
+}
+
+/// A short hint for the signal a Unix program died from.
+pub fn signal_info(sig: &str) -> &'static str {
+    let s = sig.to_ascii_uppercase();
+    if s.contains("SEGV") || s.contains("BUS") || s.contains("BAD_ACCESS") {
+        "Invalid memory access: usually a bug in the program or a plugin; with many different programs crashing like this, test the RAM."
+    } else if s.contains("ABRT") || s.contains("CRASH") {
+        "The program stopped itself after detecting an internal error."
+    } else if s.contains("ILL") || s.contains("BAD_INSTRUCTION") {
+        "Illegal instruction: a bug, or a program built for a newer CPU."
+    } else if s.contains("FPE") || s.contains("ARITHMETIC") {
+        "Arithmetic error (such as a division by zero) in the program."
+    } else {
+        "If it happens again, update or reinstall the program."
+    }
+}
+
+/// What a macOS shutdown cause code means (the codes Apple's kernel logs at boot).
+pub fn mac_shutdown_info(code: i32) -> &'static str {
+    match code {
+        3 => "the power button was held down to force the Mac off",
+        0 => "the power was lost (or the battery ran completely empty)",
+        -3 | -71 | -74 | -86 | -95 | -100 => "a temperature sensor exceeded its limit (thermal protection)",
+        -60 | -103 | -104 => "a battery or power problem",
+        -62 | -128 => "a watchdog: the system froze and was restarted",
+        _ => "an unexpected cause",
+    }
 }
 
 /// Events that open a new incident while DMonitor is running.
 pub fn is_trigger(ev: &Ev) -> bool {
     matches!(
         ev,
-        Ev::AppCrash { .. } | Ev::Tdr { .. } | Ev::GpuXid { .. } | Ev::LiveKernel { .. } | Ev::LowMemory | Ev::Whea { fatal: true, .. } | Ev::BugCheck { .. }
+        Ev::AppCrash { .. }
+            | Ev::Tdr { .. }
+            | Ev::GpuXid { .. }
+            | Ev::LiveKernel { .. }
+            | Ev::LowMemory
+            | Ev::Whea { fatal: true, .. }
+            | Ev::BugCheck { .. }
+            | Ev::KernelPanic { .. }
+            | Ev::GpuHang { .. }
+            | Ev::OomKill { .. }
+            | Ev::CoreDump { .. }
     )
 }
 
@@ -294,7 +391,7 @@ pub fn describe(ev: &Ev) -> (String, String) {
         Ev::CleanShutdown => (t("Shutdown").into(), t("Windows shut down or restarted normally").into()),
         Ev::Whea { fatal, detail } => {
             let suffix = if detail.is_empty() { String::new() } else { format!(": {}", detail) };
-            ("WHEA".into(), if *fatal { tr!("Fatal hardware error reported{}", suffix) } else { tr!("Corrected hardware error reported{}", suffix) })
+            (if cfg!(windows) { "WHEA" } else { "MCE" }.into(), if *fatal { tr!("Fatal hardware error reported{}", suffix) } else { tr!("Corrected hardware error reported{}", suffix) })
         }
         Ev::Tdr { driver } => ("Display 4101".into(), tr!("Display driver {} stopped responding and was recovered", driver)),
         Ev::GpuXid { provider, id } => (format!("{} {}", provider, id), t("The GPU driver reported an error (Xid)").into()),
@@ -323,7 +420,15 @@ pub fn describe(ev: &Ev) -> (String, String) {
         Ev::DotNet { text } => (".NET Runtime".into(), text.clone()),
         Ev::CpuLimited => ("Processor-Power 37".into(), t("Firmware limited the CPU speed (thermal or power throttling)").into()),
         Ev::LowMemory => ("Resource-Exhaustion".into(), t("Windows ran low on virtual memory").into()),
-        Ev::DiskError { provider, id } => (format!("{} {}", provider, id), t("A storage error was logged").into()),
+        Ev::DiskError { provider, id } => (if *id == 0 { provider.clone() } else { format!("{} {}", provider, id) }, t("A storage error was logged").into()),
+        Ev::KernelPanic { text } => (t("Kernel panic").into(), if text.is_empty() { t("The kernel stopped with a fatal error").into() } else { text.clone() }),
+        Ev::GpuHang { driver, text } => (driver.clone(), if text.is_empty() { t("The GPU stopped responding and was reset").into() } else { text.clone() }),
+        Ev::OomKill { process } => (t("Out of memory").into(), tr!("The kernel ran out of memory and ended {}", process)),
+        Ev::CoreDump { app, signal } => (
+            if cfg!(target_os = "macos") { "Crash report".into() } else { "systemd-coredump".into() },
+            if signal.is_empty() { tr!("{} crashed", app) } else { tr!("{} crashed ({})", app, signal) },
+        ),
+        Ev::MacShutdown { code } => ("Shutdown cause".into(), tr!("Previous shutdown cause {}: {}", code, t(mac_shutdown_info(*code)))),
     }
 }
 
@@ -640,7 +745,23 @@ pub fn build(inp: Inputs) -> Incident {
         Ev::KernelPower { power_button, sleep, .. } => Some((*power_button, *sleep)),
         _ => None,
     });
-    let unexpected = kp.is_some() || classified.iter().any(|(_, c)| matches!(c, Ev::UnexpectedShutdownLogged));
+    let mac_cause = classified.iter().find_map(|(_, c)| match c {
+        Ev::MacShutdown { code } => Some(*code),
+        _ => None,
+    });
+    let unexpected = kp.is_some() || mac_cause.is_some() || classified.iter().any(|(_, c)| matches!(c, Ev::UnexpectedShutdownLogged));
+    let panic = classified.iter().find_map(|(_, c)| match c {
+        Ev::KernelPanic { text } => Some(text.clone()),
+        _ => None,
+    });
+    let core_dump = classified.iter().find_map(|(_, c)| match c {
+        Ev::CoreDump { app, signal } => Some((app.clone(), signal.clone())),
+        _ => None,
+    });
+    let oom = classified.iter().find_map(|(_, c)| match c {
+        Ev::OomKill { process } => Some(process.clone()),
+        _ => None,
+    });
     let whea_fatal = classified.iter().find_map(|(_, c)| match c {
         Ev::Whea { fatal: true, detail } => Some(detail.clone()),
         _ => None,
@@ -649,33 +770,67 @@ pub fn build(inp: Inputs) -> Incident {
         Ev::AppCrash { app, module, exception, .. } => Some((app.clone(), module.clone(), exception.clone())),
         _ => None,
     });
-    let gpu_reset = classified.iter().any(|(_, c)| matches!(c, Ev::Tdr { .. } | Ev::GpuXid { .. }))
+    let gpu_reset = classified.iter().any(|(_, c)| matches!(c, Ev::Tdr { .. } | Ev::GpuXid { .. } | Ev::GpuHang { .. }))
         || classified.iter().any(|(_, c)| matches!(c, Ev::LiveKernel { code } if is_gpu_live_kernel(code)));
-    let low_mem = classified.iter().any(|(_, c)| matches!(c, Ev::LowMemory));
+    let low_mem = classified.iter().any(|(_, c)| matches!(c, Ev::LowMemory | Ev::OomKill { .. }));
 
     let (kind, title) = if let Some(code) = bugcheck {
         let (name, hint) = bugcheck_info(code);
         let hex = format!("{:X}", code);
         findings.push(Finding { severity: Severity::Critical, title: tr!("Blue screen: {} (0x{})", name, hex), detail: t(hint).into() });
         (IncidentKind::SystemCrash, tr!("Blue screen 0x{} {}", hex, name))
+    } else if let Some(text) = panic.clone() {
+        findings.push(Finding {
+            severity: Severity::Critical,
+            title: t("Kernel panic").into(),
+            detail: tr!(
+                "The operating system stopped with a fatal error{}. Typical causes: a faulty driver or kernel module, unstable overclock/undervolt, failing RAM, or overheating.",
+                if text.is_empty() { String::new() } else { format!(" ({})", text.chars().take(200).collect::<String>()) }
+            ),
+        });
+        (IncidentKind::SystemCrash, t("Kernel panic").into())
     } else if let Some(detail) = whea_fatal.clone() {
         findings.push(Finding {
             severity: Severity::Critical,
-            title: t("Fatal hardware error (WHEA)").into(),
+            title: hw_error_title().into(),
             detail: tr!("The CPU or a PCIe device reported an uncorrectable error{}. Typical causes: unstable overclock/undervolt, overheating, insufficient voltage, failing hardware.", if detail.is_empty() { String::new() } else { format!(" ({})", detail) }),
         });
-        (IncidentKind::HardwareError, t("Fatal hardware error (WHEA)").into())
+        (IncidentKind::HardwareError, hw_error_title().into())
     } else if unexpected && inp.after_restart {
-        let (pb, sleep) = kp.unwrap_or((false, false));
-        let detail = if pb {
-            t("The power button was held down to force the PC off, so the system had most likely frozen. Freezes come from overheating, unstable overclock/undervolt, failing RAM/SSD or a driver hang.")
+        let (pb, sleep) = kp.unwrap_or((mac_cause == Some(3), false));
+        let detail = if let Some(code) = mac_cause.filter(|&c| c != 3) {
+            tr!("macOS recorded shutdown cause {}: {}.", code, t(mac_shutdown_info(code)))
+        } else if pb {
+            t("The power button was held down to force the PC off, so the system had most likely frozen. Freezes come from overheating, unstable overclock/undervolt, failing RAM/SSD or a driver hang.").to_string()
         } else if sleep {
-            t("The PC died while entering or leaving sleep. Usually a driver or firmware (BIOS) problem; update chipset/GPU drivers and the BIOS.")
+            t("The PC died while entering or leaving sleep. Usually a driver or firmware (BIOS) problem; update chipset/GPU drivers and the BIOS.").to_string()
+        } else if cfg!(windows) {
+            t("Windows restarted without a blue screen and without shutting down: the power was cut or the PC hard-reset. Causes: power loss, PSU / charger / battery problems, overheating protection, or a hard freeze followed by a reset.").to_string()
         } else {
-            t("Windows restarted without a blue screen and without shutting down: the power was cut or the PC hard-reset. Causes: power loss, PSU / charger / battery problems, overheating protection, or a hard freeze followed by a reset.")
+            t("The system restarted without a kernel panic and without shutting down: the power was cut or the computer hard-reset. Causes: power loss, PSU / charger / battery problems, overheating protection, or a hard freeze followed by a reset.").to_string()
         };
-        findings.push(Finding { severity: Severity::Critical, title: t("The PC turned off unexpectedly").into(), detail: detail.into() });
-        (IncidentKind::UnexpectedShutdown, if pb { t("Forced power-off after a freeze").into() } else { t("Unexpected shutdown (no blue screen)").into() })
+        findings.push(Finding { severity: Severity::Critical, title: t("The PC turned off unexpectedly").into(), detail });
+        (
+            IncidentKind::UnexpectedShutdown,
+            if pb {
+                t("Forced power-off after a freeze").into()
+            } else if cfg!(windows) {
+                t("Unexpected shutdown (no blue screen)").into()
+            } else {
+                t("Unexpected shutdown").into()
+            },
+        )
+    } else if let Some((a, sig)) = core_dump.clone() {
+        findings.push(Finding {
+            severity: Severity::Warning,
+            title: tr!("{} crashed", a),
+            detail: if sig.is_empty() {
+                t("The program ended abnormally. If it happens again, update or reinstall it; a crash right after a driver or system update points at that update.").into()
+            } else {
+                tr!("The program ended with {}. {}", sig, t(signal_info(&sig)))
+            },
+        });
+        (IncidentKind::AppCrash, tr!("{} crashed", a))
     } else if let Some((a, m, x)) = app.clone() {
         findings.push(Finding { severity: Severity::Warning, title: tr!("{} crashed", a), detail: tr!("Exception {}: {}", x, t(exception_info(&x))) });
         if let Some(h) = module_hint(&m) {
@@ -688,9 +843,16 @@ pub fn build(inp: Inputs) -> Incident {
         findings.push(Finding {
             severity: Severity::Warning,
             title: t("The graphics driver stopped responding").into(),
-            detail: t("Windows reset the GPU driver (TDR). Typical causes: unstable GPU overclock/undervolt, overheating, insufficient power, or a driver bug. Try stock clocks and a clean driver install.").into(),
+            detail: if cfg!(windows) {
+                t("Windows reset the GPU driver (TDR). Typical causes: unstable GPU overclock/undervolt, overheating, insufficient power, or a driver bug. Try stock clocks and a clean driver install.").into()
+            } else {
+                t("The GPU driver reported a hang or a GPU error and reset the GPU. Typical causes: unstable GPU overclock/undervolt, overheating, insufficient power, or a driver bug. Try stock clocks and the latest driver.").into()
+            },
         });
-        (IncidentKind::GpuReset, t("GPU driver reset (TDR)").into())
+        (IncidentKind::GpuReset, if cfg!(windows) { t("GPU driver reset (TDR)").into() } else { t("GPU driver reset").into() })
+    } else if let Some(p) = oom.clone() {
+        findings.push(Finding { severity: Severity::Critical, title: tr!("Out of memory: {} was ended", p), detail: t("The kernel ran out of memory and its out-of-memory killer ended a process. Check which app was using the most RAM, or add swap.").into() });
+        (IncidentKind::LowMemory, t("Out of memory").into())
     } else if low_mem {
         findings.push(Finding { severity: Severity::Critical, title: t("Windows ran out of memory").into(), detail: t("The system was low on virtual memory; programs may have been closed. Check which app was using the most RAM.").into() });
         (IncidentKind::LowMemory, t("Low virtual memory").into())
@@ -701,30 +863,49 @@ pub fn build(inp: Inputs) -> Incident {
         findings.push(Finding {
             severity: Severity::Warning,
             title: t("The session ended unexpectedly").into(),
-            detail: t("Windows restarted without a matching crash entry in the event log (yet). It may have been a power cut or a hard reset.").into(),
+            detail: if cfg!(windows) {
+                t("Windows restarted without a matching crash entry in the event log (yet). It may have been a power cut or a hard reset.").into()
+            } else {
+                t("The computer restarted without a matching entry in the system log. It may have been a power cut or a hard reset (or the log is not kept across restarts).").into()
+            },
         });
         (IncidentKind::UnexpectedShutdown, t("Unexpected end of session").into())
     };
 
     // Secondary signals.
     if let Some(d) = whea_fatal.filter(|_| kind != IncidentKind::HardwareError) {
-        findings.push(Finding { severity: Severity::Critical, title: t("Fatal hardware error (WHEA) logged too").into(), detail: d });
+        let title = if cfg!(windows) { t("Fatal hardware error (WHEA) logged too") } else { t("Fatal hardware error (machine check) logged too") };
+        findings.push(Finding { severity: Severity::Critical, title: title.into(), detail: d });
     }
     if gpu_reset && kind != IncidentKind::GpuReset {
         findings.push(Finding { severity: Severity::Warning, title: t("The GPU driver was reset around the same time").into(), detail: t("A TDR / GPU timeout was logged near the crash: the graphics card or its driver is a strong suspect.").into() });
     }
     let corrected = classified.iter().filter(|(_, c)| matches!(c, Ev::Whea { fatal: false, .. })).count();
     if corrected > 0 {
-        findings.push(Finding { severity: Severity::Info, title: tr!("{} corrected hardware error(s)", corrected), detail: t("WHEA corrected errors (often PCIe link or CPU cache) were logged. Harmless in small numbers, but many of them hint at instability.").into() });
+        let detail = if cfg!(windows) {
+            t("WHEA corrected errors (often PCIe link or CPU cache) were logged. Harmless in small numbers, but many of them hint at instability.")
+        } else {
+            t("Corrected machine-check errors (often PCIe link, CPU cache or ECC memory) were logged. Harmless in small numbers, but many of them hint at instability.")
+        };
+        findings.push(Finding { severity: Severity::Info, title: tr!("{} corrected hardware error(s)", corrected), detail: detail.into() });
     }
     if classified.iter().any(|(_, c)| matches!(c, Ev::CpuLimited)) {
-        findings.push(Finding { severity: Severity::Warning, title: t("Firmware throttled the CPU").into(), detail: t("Windows logged that the firmware limited the processor speed (overheating or power limit).").into() });
+        let detail = if cfg!(windows) {
+            t("Windows logged that the firmware limited the processor speed (overheating or power limit).")
+        } else {
+            t("The kernel logged that the processor was throttled (overheating or power limit).")
+        };
+        findings.push(Finding { severity: Severity::Warning, title: t("Firmware throttled the CPU").into(), detail: detail.into() });
     }
     if classified.iter().any(|(_, c)| matches!(c, Ev::DiskError { .. })) {
         findings.push(Finding { severity: Severity::Warning, title: t("Storage errors were logged").into(), detail: t("Disk/NVMe errors appeared near the crash: check the SSD health and connections.").into() });
     }
     if low_mem && kind != IncidentKind::LowMemory {
-        findings.push(Finding { severity: Severity::Critical, title: t("Windows was low on memory").into(), detail: t("Resource-Exhaustion-Detector logged low virtual memory.").into() });
+        if cfg!(windows) {
+            findings.push(Finding { severity: Severity::Critical, title: t("Windows was low on memory").into(), detail: t("Resource-Exhaustion-Detector logged low virtual memory.").into() });
+        } else {
+            findings.push(Finding { severity: Severity::Critical, title: t("The system ran out of memory").into(), detail: t("The kernel's out-of-memory killer ended a process around the same time.").into() });
+        }
     }
     if let Some(msg) = inp.dmonitor_crash.as_ref().filter(|_| kind != IncidentKind::DMonitorCrash) {
         findings.push(Finding { severity: Severity::Info, title: t("DMonitor also crashed").into(), detail: msg.clone() });

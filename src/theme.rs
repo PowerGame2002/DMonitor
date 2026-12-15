@@ -95,14 +95,11 @@ pub fn font_sb(size: f32) -> FontId {
     FontId::new(size, semibold())
 }
 
-fn load_font(path: &str) -> Option<Vec<u8>> {
-    std::fs::read(path).ok()
-}
-
 pub fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let regular = load_font(r"C:\Windows\Fonts\segoeui.ttf");
-    let semi = load_font(r"C:\Windows\Fonts\seguisb.ttf");
+    let sys = crate::fonts::paths();
+    let regular = crate::fonts::read(&sys.regular);
+    let semi = crate::fonts::read(&sys.semibold);
     if let Some(bytes) = regular {
         fonts.font_data.insert("segoe".into(), Arc::new(egui::FontData::from_owned(bytes)));
         fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
@@ -114,7 +111,7 @@ pub fn install(ctx: &egui::Context) {
         sb_family.insert(0, "segoe-sb".into());
     }
     fonts.families.insert(semibold(), sb_family);
-    if let Some(bytes) = load_font(r"C:\Windows\Fonts\CascadiaMono.ttf") {
+    if let Some(bytes) = crate::fonts::read(&sys.mono) {
         fonts.font_data.insert("cascadia".into(), Arc::new(egui::FontData::from_owned(bytes)));
         fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "cascadia".into());
     }

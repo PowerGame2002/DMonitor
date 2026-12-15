@@ -191,7 +191,7 @@ impl DMonitorApp {
             }
             let url = rel.as_ref().map(|r| r.url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(update::releases_page);
             if ui.button(format!("{}  {}", ph::ARROW_SQUARE_OUT, t("Release page"))).clicked() {
-                win::open_path(std::path::Path::new(&url));
+                platform::open_path(std::path::Path::new(&url));
             }
         });
     }

@@ -47,9 +47,10 @@ fn load_fonts() -> Option<Fonts> {
         let bytes: &[u8] = (*fd.font).as_ref();
         FontArc::try_from_vec(bytes.to_vec()).ok()
     };
-    let read = |p: &str| std::fs::read(p).ok().and_then(|b| FontArc::try_from_vec(b).ok());
-    let regular = read(r"C:\Windows\Fonts\segoeui.ttf").or_else(fallback)?;
-    let semibold = read(r"C:\Windows\Fonts\seguisb.ttf").unwrap_or_else(|| regular.clone());
+    let sys = crate::fonts::paths();
+    let read = |p: &Option<std::path::PathBuf>| crate::fonts::read(p).and_then(|b| FontArc::try_from_vec(b).ok());
+    let regular = read(&sys.regular).or_else(fallback)?;
+    let semibold = read(&sys.semibold).unwrap_or_else(|| regular.clone());
     let icons = FontArc::try_from_slice(egui_phosphor::Variant::Regular.font_bytes()).ok()?;
     Some(Fonts { regular, semibold, icons })
 }

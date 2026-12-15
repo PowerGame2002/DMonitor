@@ -1,0 +1,288 @@
+//! macOS providers, all without a driver or administrator rights:
+//! * sysinfo: CPU load and clocks, memory, volumes (space, read/write rates), network,
+//!   GPU load / memory, and temperatures (SMC keys on Intel, IOHID sensors on Apple silicon);
+//! * the SMC directly for fan speeds and total system power;
+//! * the battery provider shared with the other platforms.
+//!
+//! Not available on macOS: CPU package power and per-core voltages (Apple exposes them only
+//! to `powermetrics`, which needs root), drive health (SMART) and per-core temperatures on
+//! Intel Macs.
+
+mod smc;
+
+use super::Provider;
+use crate::model::*;
+use std::collections::HashMap;
+use std::time::Instant;
+use sysinfo::{Components, Disks, Gpus, Networks, System};
+
+pub fn create_all() -> Vec<Box<dyn Provider>> {
+    vec![Box::new(MacProvider::new()), Box::new(super::battery::BatteryProvider::new()), Box::new(smc::SmcProvider::new())]
+}
+
+pub fn access_status() -> String {
+    crate::i18n::t("No driver or administrator rights needed. CPU power and drive health are not available on macOS.").to_string()
+}
+
+/// `hw.model`, e.g. "Mac14,2" or "MacBookPro16,1".
+pub(crate) fn model_id() -> Option<String> {
+    let mut buf = [0u8; 128];
+    let mut len = buf.len();
+    let r = unsafe { libc::sysctlbyname(c"hw.model".as_ptr(), buf.as_mut_ptr() as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0) };
+    if r != 0 || len == 0 {
+        return None;
+    }
+    let end = buf[..len].iter().position(|&b| b == 0).unwrap_or(len);
+    Some(String::from_utf8_lossy(&buf[..end]).trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub(crate) fn board_name() -> String {
+    model_id().map(|m| format!("Apple {}", m)).unwrap_or_else(|| "Mac".into())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TempTarget {
+    CpuCores,
+    CpuSoc,
+    Cpu,
+    Gpu,
+    Storage,
+    Battery,
+    Board,
+}
+
+/// Where a sensor label belongs (Intel SMC names and Apple silicon IOHID names).
+fn temp_target(label: &str) -> TempTarget {
+    let l = label.to_ascii_lowercase();
+    if l.contains("pacc") || l.contains("eacc") {
+        TempTarget::CpuCores
+    } else if l.contains("tdie") || l.contains("tdev") || l.starts_with("pmu") || l.starts_with("soc") {
+        TempTarget::CpuSoc
+    } else if l.contains("cpu") || l.contains("peci") {
+        TempTarget::Cpu
+    } else if l.contains("gpu") {
+        TempTarget::Gpu
+    } else if l.contains("nand") || l.contains("ssd") || l.contains("nvme") {
+        TempTarget::Storage
+    } else if l.contains("battery") || l.contains("gas gauge") {
+        TempTarget::Battery
+    } else {
+        TempTarget::Board
+    }
+}
+
+fn key_of(label: &str) -> String {
+    label.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+}
+
+fn max_of(v: &[(String, f64)]) -> Option<f64> {
+    v.iter().map(|x| x.1).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))))
+}
+
+/// Many sensors of one kind → "<title> (Max)" with the sensors as children; few → plain rows.
+fn add_temps(hw: &mut Hardware, key: &str, title: &str, list: &[(String, f64)]) {
+    if list.len() >= 3 {
+        let s = hw.add(SensorKind::Temperature, key, format!("{} (Max)", title), Unit::Celsius, max_of(list));
+        for (label, v) in list {
+            s.child(&key_of(label), label.clone(), Some(*v));
+        }
+    } else {
+        for (label, v) in list {
+            hw.add(SensorKind::Temperature, &key_of(label), label.clone(), Unit::Celsius, Some(*v));
+        }
+    }
+}
+
+pub struct MacProvider {
+    sys: Option<System>,
+    disks: Option<Disks>,
+    nets: Option<Networks>,
+    comps: Option<Components>,
+    gpus: Option<Gpus>,
+    cpu_name: String,
+    totals: HashMap<String, (f64, f64)>,
+    last: Instant,
+    ticks: u64,
+}
+
+impl MacProvider {
+    pub fn new() -> Self {
+        let mut sys = System::new().ok();
+        if let Some(s) = sys.as_mut() {
+            s.refresh_cpu_all();
+            s.refresh_memory();
+        }
+        let cpu_name = sys.as_ref().and_then(|s| s.cpus().first().map(|c| c.brand().trim().to_string())).filter(|n| !n.is_empty()).unwrap_or_else(|| "Processor".into());
+        Self {
+            sys,
+            disks: Disks::new_with_refreshed_list().ok(),
+            nets: Networks::new_with_refreshed_list().ok(),
+            comps: Components::new_with_refreshed_list().ok(),
+            gpus: Gpus::new_with_refreshed_list().ok(),
+            cpu_name,
+            totals: HashMap::new(),
+            last: Instant::now(),
+            ticks: 0,
+        }
+    }
+}
+
+impl Provider for MacProvider {
+    fn update(&mut self, out: &mut Vec<Hardware>) {
+        self.ticks += 1;
+        let dt = self.last.elapsed().as_secs_f64().max(0.001);
+        self.last = Instant::now();
+
+        // ---- temperatures, sorted by device ----
+        let mut temps: HashMap<u8, Vec<(String, f64)>> = HashMap::new();
+        if let Some(c) = self.comps.as_mut() {
+            c.refresh(self.ticks.is_multiple_of(30));
+            for comp in c.iter() {
+                let Some(t) = comp.temperature().map(|t| t as f64).filter(|t| (-40.0..150.0).contains(t) && *t != 0.0) else { continue };
+                temps.entry(temp_target(comp.label()) as u8).or_default().push((comp.label().to_string(), t));
+            }
+            for v in temps.values_mut() {
+                v.sort_by_key(|x| super::natural_key(&x.0));
+            }
+        }
+        let take = |t: &mut HashMap<u8, Vec<(String, f64)>>, k: TempTarget| t.remove(&(k as u8)).unwrap_or_default();
+
+        // ---- CPU ----
+        if let Some(sys) = self.sys.as_mut() {
+            sys.refresh_cpu_all();
+            sys.refresh_memory();
+            let mut hw = Hardware::new("cpu", self.cpu_name.clone(), HardwareKind::Cpu);
+            add_temps(&mut hw, "cores", "Cores", &take(&mut temps, TempTarget::CpuCores));
+            add_temps(&mut hw, "soc", "SoC", &take(&mut temps, TempTarget::CpuSoc));
+            add_temps(&mut hw, "cpu", "CPU", &take(&mut temps, TempTarget::Cpu));
+            let cpus = sys.cpus();
+            let freqs: Vec<f64> = cpus.iter().map(|c| c.frequency() as f64).filter(|&f| f > 0.0).collect();
+            if !freqs.is_empty() {
+                let max = freqs.iter().cloned().fold(0.0, f64::max);
+                hw.add(SensorKind::Clock, "cores", "Cores (Max)", Unit::MHz, Some(max));
+                hw.add(SensorKind::Clock, "avg", "Cores (Average)", Unit::MHz, Some(freqs.iter().sum::<f64>() / freqs.len() as f64));
+            }
+            let s = hw.add(SensorKind::Utilization, "total", "Processor", Unit::Percent, Some(sys.global_cpu_usage() as f64));
+            for (i, c) in cpus.iter().enumerate() {
+                s.child(&format!("t{}", i), format!("CPU #{}", i), Some(c.usage() as f64));
+            }
+            let phys = System::physical_core_count().unwrap_or(cpus.len());
+            hw.tooltip = Some(format!("{} cores / {} threads", phys, cpus.len()));
+            out.push(hw);
+
+            // ---- Memory ----
+            const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+            let total = sys.total_memory() as f64 / GB;
+            if total > 0.0 {
+                let avail = sys.available_memory() as f64 / GB;
+                let used = (total - avail).max(0.0);
+                let mut hw = Hardware::new("memory", format!("System Memory ({:.0} GB)", total.round()), HardwareKind::Memory);
+                hw.add(SensorKind::Utilization, "load", "Physical Memory", Unit::Percent, Some(used / total * 100.0));
+                let swap_total = sys.total_swap() as f64 / GB;
+                if swap_total > 0.0 {
+                    hw.add(SensorKind::Utilization, "swap", "Swap", Unit::Percent, Some(sys.used_swap() as f64 / GB / swap_total * 100.0));
+                }
+                hw.add(SensorKind::Data, "used", "Used Memory", Unit::GigaByte, Some(used));
+                hw.add(SensorKind::Data, "avail", "Available Memory", Unit::GigaByte, Some(avail));
+                if swap_total > 0.0 {
+                    hw.add(SensorKind::Data, "swap_used", "Swap Used", Unit::GigaByte, Some(sys.used_swap() as f64 / GB));
+                }
+                out.push(hw);
+            }
+        }
+
+        // ---- GPU ----
+        let gpu_temps = take(&mut temps, TempTarget::Gpu);
+        if let Some(g) = self.gpus.as_mut() {
+            g.refresh(self.ticks.is_multiple_of(30));
+            for (i, gpu) in g.iter().enumerate() {
+                let name = gpu.model().map(str::to_string).filter(|m| !m.is_empty()).unwrap_or_else(|| "GPU".into());
+                let mut hw = Hardware::new(format!("gpu/{}", i), name, HardwareKind::Gpu);
+                if i == 0 {
+                    add_temps(&mut hw, "gpu", "GPU", &gpu_temps);
+                }
+                if let Some(u) = gpu.usage() {
+                    hw.add(SensorKind::Utilization, "gpu", "GPU", Unit::Percent, Some(u as f64));
+                }
+                if let (Some(u), Some(t)) = (gpu.used_memory(), gpu.total_memory().filter(|&t| t > 0)) {
+                    hw.add(SensorKind::Utilization, "vram", "Memory", Unit::Percent, Some(u as f64 / t as f64 * 100.0));
+                }
+                if let Some(u) = gpu.used_memory() {
+                    hw.add(SensorKind::Utilization, "dedicated", "GPU Memory", Unit::MegaByte, Some(u as f64 / 1048576.0));
+                }
+                out.push(hw);
+            }
+        }
+
+        // ---- Volumes ----
+        let storage_temps = take(&mut temps, TempTarget::Storage);
+        if let Some(d) = self.disks.as_mut() {
+            d.refresh(self.ticks.is_multiple_of(30));
+            for (i, disk) in d.iter().enumerate() {
+                let mount = disk.mount_point().to_string_lossy().to_string();
+                let name = disk.name().to_string_lossy().to_string();
+                let mut hw = Hardware::new(format!("disk/{}", mount), if name.is_empty() { mount.clone() } else { name }, HardwareKind::Storage);
+                hw.tooltip = Some(format!("{}  ·  {}", mount, disk.file_system().to_string_lossy()));
+                if mount == "/" || (i == 0 && !d.iter().any(|x| x.mount_point() == std::path::Path::new("/"))) {
+                    for (label, v) in &storage_temps {
+                        hw.add(SensorKind::Temperature, &key_of(label), label.clone(), Unit::Celsius, Some(*v));
+                    }
+                }
+                let (total, free) = (disk.total_space(), disk.available_space());
+                if total > 0 {
+                    hw.add(SensorKind::Utilization, "used_0", format!("Used Space ({})", mount), Unit::Percent, Some(total.saturating_sub(free) as f64 / total as f64 * 100.0));
+                    hw.add(SensorKind::Data, "free_0", format!("Available Capacity ({})", mount), Unit::GigaByte, Some(free as f64 / 1e9));
+                }
+                if self.ticks > 1 {
+                    let u = disk.usage();
+                    hw.add(SensorKind::Throughput, "rrate", "Read Rate", Unit::MBps, Some(u.read_bytes as f64 / dt / 1e6));
+                    hw.add(SensorKind::Throughput, "wrate", "Write Rate", Unit::MBps, Some(u.written_bytes as f64 / dt / 1e6));
+                }
+                out.push(hw);
+            }
+        }
+
+        // ---- Network ----
+        if let Some(n) = self.nets.as_mut() {
+            n.refresh(true);
+            let mut names: Vec<_> = n.iter().map(|(k, v)| (k.to_string_lossy().to_string(), v.received(), v.transmitted())).collect();
+            names.sort();
+            for (name, rx, tx) in names {
+                if name.starts_with("lo") {
+                    continue;
+                }
+                let (down, up) = if self.ticks > 1 { (rx as f64 / dt, tx as f64 / dt) } else { (0.0, 0.0) };
+                let t = self.totals.entry(name.clone()).or_insert((0.0, 0.0));
+                t.0 += down * dt;
+                t.1 += up * dt;
+                // en* are the Wi-Fi / Ethernet ports; tunnels, bridges and AWDL only once they carried traffic.
+                if !name.starts_with("en") && t.0 + t.1 < 1.0 {
+                    continue;
+                }
+                let mut hw = Hardware::new(format!("net/{}", name), name.clone(), HardwareKind::Network);
+                hw.add(SensorKind::Throughput, "down", "Download Speed", Unit::Mbps, Some(down * 8.0 / 1e6));
+                hw.add(SensorKind::Throughput, "up", "Upload Speed", Unit::Mbps, Some(up * 8.0 / 1e6));
+                hw.add(SensorKind::Data, "down_total", "Downloaded (session)", Unit::MegaByte, Some(t.0 / 1e6));
+                hw.add(SensorKind::Data, "up_total", "Uploaded (session)", Unit::MegaByte, Some(t.1 / 1e6));
+                out.push(hw);
+            }
+        }
+
+        // ---- Battery and the rest ----
+        let bat = take(&mut temps, TempTarget::Battery);
+        if !bat.is_empty() {
+            // Same id as the battery provider, so these merge into the battery.
+            let mut hw = Hardware::new("battery0", "", HardwareKind::Battery);
+            add_temps(&mut hw, "battery", "Battery", &bat);
+            out.push(hw);
+        }
+        let board = take(&mut temps, TempTarget::Board);
+        if !board.is_empty() {
+            let mut hw = Hardware::new("mainboard", board_name(), HardwareKind::Mainboard);
+            for (label, v) in &board {
+                hw.add(SensorKind::Temperature, &key_of(label), label.clone(), Unit::Celsius, Some(*v));
+            }
+            out.push(hw);
+        }
+    }
+}

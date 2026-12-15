@@ -1,7 +1,11 @@
-//! Minimal Windows Event Log reader (wevtapi): queries a channel for a time
-//! window and parses the rendered event XML into provider / id / time / data.
+//! System events for Crash Watch. `WinEvent` is the common record (provider / id /
+//! time / data). On Windows it comes from the Event Log (wevtapi): a channel is queried
+//! for a time window and the rendered event XML is parsed. Linux (journal) and macOS
+//! (diagnostic reports) fill the same record from their own readers.
 
+#[cfg(windows)]
 use windows::core::HSTRING;
+#[cfg(windows)]
 use windows::Win32::System::EventLog::{
     EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryForwardDirection, EvtRender, EvtRenderEventXml, EVT_HANDLE,
 };
@@ -33,12 +37,14 @@ impl WinEvent {
     }
 }
 
+#[cfg(windows)]
 fn iso(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
         .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into())
 }
 
+#[cfg(windows)]
 /// All events of `channel` (e.g. "System", "Application") created in [since, until].
 pub fn query(channel: &str, since_ms: i64, until_ms: Option<i64>) -> Vec<WinEvent> {
     let mut cond = format!("@SystemTime>='{}'", iso(since_ms));
@@ -79,6 +85,7 @@ pub fn query(channel: &str, since_ms: i64, until_ms: Option<i64>) -> Vec<WinEven
     out
 }
 
+#[cfg(windows)]
 fn render_xml(e: EVT_HANDLE) -> Option<String> {
     let mut used = 0u32;
     let mut props = 0u32;
@@ -95,10 +102,12 @@ fn render_xml(e: EVT_HANDLE) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
+#[cfg(windows)]
 fn unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
+#[cfg(windows)]
 /// Value of `attr` on the first `<tag ...>` element.
 fn attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
     let start = xml.find(&format!("<{}", tag))?;
@@ -112,6 +121,7 @@ fn attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
     Some(unescape(&rest[..j]))
 }
 
+#[cfg(windows)]
 fn text(xml: &str, tag: &str) -> Option<String> {
     let open = xml.find(&format!("<{}", tag))?;
     let gt = open + xml[open..].find('>')?;
@@ -122,6 +132,7 @@ fn text(xml: &str, tag: &str) -> Option<String> {
     Some(unescape(&xml[gt + 1..close]))
 }
 
+#[cfg(windows)]
 fn parse(channel: &str, xml: &str) -> Option<WinEvent> {
     let provider = attr(xml, "Provider", "Name").unwrap_or_default();
     let id: u32 = text(xml, "EventID")?.trim().parse().ok()?;

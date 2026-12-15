@@ -2,7 +2,7 @@
 name = "dmonitor"
 version = "0.1.0"
 edition = "2021"
-description = "DMonitor - modern hardware sensor monitor for Windows"
+description = "DMonitor - modern hardware sensor monitor for Windows, Linux and macOS"
 authors = ["DMonitor"]
 build = "build.rs"
 
@@ -15,12 +15,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 ab_glyph = "0.2"
 tiny-skia = "0.11"
-nvml-wrapper = "0.13"
 starship-battery = "0.12"
 rfd = { version = "0.18", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
   "Win32_Foundation",
@@ -45,6 +44,27 @@ features = [
   "Win32_Networking_WinHttp",
   "Win32_Security_Cryptography",
 ]
+
+# NVIDIA telemetry (NVML) on Windows and Linux; macOS has no NVIDIA driver.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+nvml-wrapper = "0.13"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+# Self-update over HTTPS (rustls with aws-lc-rs, which includes post-quantum key exchange,
+# and Mozilla's root certificates) and SHA-256 checks.
+# Windows keeps using the system's WinHTTP and BCrypt.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+sha2 = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["x11", "wayland"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network", "component", "gpu"] }
 
 [build-dependencies]
 winresource = "0.1"

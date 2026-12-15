@@ -53,7 +53,7 @@ fn summary_text(inc: &Incident) -> String {
         s.push_str(&format!("- [{}] {}: {}\n", sev_label(f.severity), f.title, f.detail));
     }
     if !inc.events.is_empty() {
-        s.push_str(t("\nWindows events:\n"));
+        s.push_str(if cfg!(windows) { t("\nWindows events:\n") } else { t("\nSystem log events:\n") });
         for e in &inc.events {
             s.push_str(&format!("- {}  {}: {}\n", local_time(e.time_ms), e.source, e.text));
         }
@@ -148,7 +148,7 @@ impl DMonitorApp {
                 if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Reports folder"))).clicked() {
                     let d = crash::dir().join("incidents");
                     let _ = std::fs::create_dir_all(&d);
-                    win::reveal_in_explorer(&d);
+                    platform::reveal_in_explorer(&d);
                 }
                 if ui.button(format!("{}  {}", ph::ARROWS_CLOCKWISE, t("Refresh"))).clicked() {
                     self.crash_list = crash::list();
@@ -165,11 +165,15 @@ impl DMonitorApp {
                 ui.label(RichText::new(t("No crashes recorded")).font(font_sb(16.0)));
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(t(
-                        "DMonitor keeps a rolling 10-minute black box of every sensor and watches Windows for blue screens,\n\
+                    RichText::new(if cfg!(windows) {
+                        t("DMonitor keeps a rolling 10-minute black box of every sensor and watches Windows for blue screens,\n\
                          unexpected shutdowns, app crashes, GPU driver resets and hardware errors. When something happens,\n\
-                         a report with the cause and the final temperatures appears here.",
-                    ))
+                         a report with the cause and the final temperatures appears here.")
+                    } else {
+                        t("DMonitor keeps a rolling 10-minute black box of every sensor and watches the system log for kernel panics,\n\
+                         unexpected shutdowns, app crashes, GPU driver resets and hardware errors. When something happens,\n\
+                         a report with the cause and the final temperatures appears here.")
+                    })
                     .size(12.5)
                     .color(TEXT_DIM),
                 );
@@ -268,10 +272,10 @@ impl DMonitorApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui.add(egui::Button::new(RichText::new(format!("{}  {}", ph::FILE_HTML, t("Open report"))).color(Color32::from_rgb(0x04, 0x1B, 0x22)).font(font_sb(12.5))).fill(ACCENT)).clicked() {
-                win::open_path(&crash::report_path(&inc.id));
+                platform::open_path(&crash::report_path(&inc.id));
             }
             if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Files"))).on_hover_text(t("report.html, incident.json and the recorded sensors.csv")).clicked() {
-                win::reveal_in_explorer(&crash::report_path(&inc.id));
+                platform::reveal_in_explorer(&crash::report_path(&inc.id));
             }
             if ui.button(format!("{}  {}", ph::COPY, t("Copy as text"))).clicked() {
                 ui.ctx().copy_text(summary_text(inc));
@@ -308,7 +312,7 @@ impl DMonitorApp {
         }
 
         if !inc.events.is_empty() {
-            section(ui, t("Windows events"));
+            section(ui, if cfg!(windows) { t("Windows events") } else { t("System log events") });
             egui::Grid::new(("crash-events", &inc.id)).num_columns(3).striped(true).spacing(vec2(12.0, 4.0)).show(ui, |ui| {
                 for e in &inc.events {
                     ui.label(RichText::new(local_time(e.time_ms)).size(12.0).color(TEXT_FAINT));

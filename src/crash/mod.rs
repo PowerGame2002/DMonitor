@@ -1,9 +1,15 @@
 //! Crash Watch: a black-box recorder for all sensors plus a watcher for
-//! blue screens, unexpected shutdowns, app crashes, GPU driver resets and
-//! hardware errors. Each incident gets an analysis and an HTML report.
+//! blue screens / kernel panics, unexpected shutdowns, app crashes, GPU driver
+//! resets and hardware errors. Each incident gets an analysis and an HTML report.
+//! Events come from the Windows Event Log, the systemd journal (Linux) or the
+//! DiagnosticReports folders and unified log (macOS).
 
 pub mod analysis;
+#[cfg(any(target_os = "macos", test))]
+mod diag;
 pub mod events;
+#[cfg(any(target_os = "linux", test))]
+mod journal;
 pub mod recorder;
 pub mod report;
 
@@ -75,9 +81,29 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// When the running system booted (ms since the epoch); changes only with a reboot.
 fn boot_ms() -> i64 {
-    let up = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } as i64;
-    now_ms() - up
+    #[cfg(windows)]
+    {
+        let up = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } as i64;
+        now_ms() - up
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/stat").ok().and_then(|s| crate::providers::procfs::parse_btime(&s)).map(|s| s * 1000).unwrap_or(0)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
+        let mut size = std::mem::size_of::<libc::timeval>();
+        let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+        let r = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, &mut tv as *mut libc::timeval as *mut libc::c_void, &mut size, std::ptr::null_mut(), 0) };
+        if r == 0 {
+            tv.tv_sec as i64 * 1000 + tv.tv_usec as i64 / 1000
+        } else {
+            0
+        }
+    }
 }
 
 fn take_file(p: PathBuf) -> Option<String> {
@@ -87,10 +113,52 @@ fn take_file(p: PathBuf) -> Option<String> {
 }
 
 fn query_all(since: i64, until: i64) -> Vec<WinEvent> {
-    let mut v = events::query("System", since, Some(until));
-    v.extend(events::query("Application", since, Some(until)));
+    #[cfg(windows)]
+    let mut v = {
+        let mut v = events::query("System", since, Some(until));
+        v.extend(events::query("Application", since, Some(until)));
+        v
+    };
+    #[cfg(target_os = "linux")]
+    let mut v = journal::query(since, until);
+    #[cfg(target_os = "macos")]
+    let mut v = diag::query(since, until);
     v.sort_by_key(|e| e.time_ms);
     v
+}
+
+/// Extra events about how the previous boot ended (Windows logs these itself).
+#[allow(unused_variables)]
+fn restart_events(last_seen: i64, now: i64) -> Vec<WinEvent> {
+    #[cfg(windows)]
+    return Vec::new();
+    #[cfg(target_os = "linux")]
+    return journal::previous_boot(last_seen, boot_ms());
+    #[cfg(target_os = "macos")]
+    return diag::shutdown_cause(boot_ms() - 120_000, now);
+}
+
+/// Our own crash report (an app crash entry of DMonitor itself).
+fn is_own_crash(ev: &analysis::Ev) -> bool {
+    match ev {
+        analysis::Ev::AppCrash { app, .. } | analysis::Ev::CoreDump { app, .. } => app.to_ascii_lowercase().starts_with("dmonitor"),
+        _ => false,
+    }
+}
+
+/// Exclusive lock on `path`, released when the file is closed or the process ends.
+fn lock_file(path: &std::path::Path) -> Option<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(path).ok()
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path).ok()?;
+        (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
+    }
 }
 
 pub struct CrashWatch {
@@ -126,8 +194,7 @@ impl CrashWatch {
         // Exclusive lock: only one DMonitor instance records. Retry a little for "restart as admin".
         let lock_path = dir().join("session.lock");
         for _ in 0..20 {
-            use std::os::windows::fs::OpenOptionsExt;
-            if let Ok(f) = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&lock_path) {
+            if let Some(f) = lock_file(&lock_path) {
                 w._lock = Some(f);
                 break;
             }
@@ -179,12 +246,19 @@ impl CrashWatch {
         let rebooted = prev.as_ref().map(|p| (p.boot_ms - boot_ms()).abs() > 120_000).unwrap_or(false);
 
         let inc = if unclean && rebooted {
-            let evs = query_all(last_seen - 10 * 60_000, now);
+            let mut evs = query_all(last_seen - 10 * 60_000, now);
+            evs.extend(restart_events(last_seen, now));
+            evs.sort_by_key(|e| e.time_ms);
             let after: Vec<&WinEvent> = evs.iter().filter(|e| e.time_ms >= last_seen - 5_000).collect();
-            let crashed = after.iter().any(|e| matches!(analysis::classify(e), Some(analysis::Ev::KernelPower { .. }) | Some(analysis::Ev::BugCheck { .. }) | Some(analysis::Ev::UnexpectedShutdownLogged)));
+            let crashed = after.iter().any(|e| {
+                matches!(
+                    analysis::classify(e),
+                    Some(analysis::Ev::KernelPower { .. }) | Some(analysis::Ev::BugCheck { .. }) | Some(analysis::Ev::UnexpectedShutdownLogged) | Some(analysis::Ev::KernelPanic { .. }) | Some(analysis::Ev::MacShutdown { .. })
+                )
+            });
             let clean_shutdown = after.iter().any(|e| matches!(analysis::classify(e), Some(analysis::Ev::CleanShutdown)));
             if clean_shutdown && !crashed {
-                None // Windows was shut down / restarted normally while DMonitor was open.
+                None // The system was shut down / restarted normally while DMonitor was open.
             } else {
                 Some(analysis::build(Inputs { events: &evs, recording: Some(&rec), time_ms: last_seen, after_restart: true, dmonitor_crash: dm_crash }))
             }
@@ -193,10 +267,7 @@ impl CrashWatch {
             // Only our own crash entries matter here.
             let own: Vec<WinEvent> = evs
                 .into_iter()
-                .filter(|e| match analysis::classify(e) {
-                    Some(analysis::Ev::AppCrash { app, .. }) => app.to_ascii_lowercase().starts_with("dmonitor"),
-                    _ => false,
-                })
+                .filter(|e| analysis::classify(e).map(|c| is_own_crash(&c)).unwrap_or(false))
                 .collect();
             let mut inc = analysis::build(Inputs { events: &[], recording: Some(&rec), time_ms: last_seen, after_restart: true, dmonitor_crash: Some(msg) });
             for e in &own {
@@ -239,7 +310,7 @@ impl CrashWatch {
         let triggers: Vec<&WinEvent> = fresh
             .iter()
             .filter(|e| match analysis::classify(e) {
-                Some(analysis::Ev::AppCrash { app, .. }) => !app.to_ascii_lowercase().starts_with("dmonitor"),
+                Some(ev) if is_own_crash(&ev) => false,
                 Some(ev) => analysis::is_trigger(&ev),
                 None => false,
             })
@@ -249,7 +320,12 @@ impl CrashWatch {
         // Context: other relevant (non-crash) events of the last two minutes.
         let mut evs: Vec<WinEvent> = query_all(until - 120_000, self.poll_since - 3_000)
             .into_iter()
-            .filter(|e| matches!(analysis::classify(e), Some(analysis::Ev::Whea { .. }) | Some(analysis::Ev::CpuLimited) | Some(analysis::Ev::DiskError { .. }) | Some(analysis::Ev::Tdr { .. }) | Some(analysis::Ev::GpuXid { .. })))
+            .filter(|e| {
+                matches!(
+                    analysis::classify(e),
+                    Some(analysis::Ev::Whea { .. }) | Some(analysis::Ev::CpuLimited) | Some(analysis::Ev::DiskError { .. }) | Some(analysis::Ev::Tdr { .. }) | Some(analysis::Ev::GpuXid { .. }) | Some(analysis::Ev::GpuHang { .. })
+                )
+            })
             .collect();
         evs.extend(fresh.iter().cloned());
         evs.sort_by(|a, b| a.time_ms.cmp(&b.time_ms).then(a.id.cmp(&b.id)));
@@ -300,6 +376,7 @@ fn prune(keep: usize) {
 
 /// Developer aid: analyse the most recent unexpected shutdown / blue screen in the
 /// last `days` from the real event log and save it as an incident (no sensor data).
+#[cfg(windows)]
 pub fn analyze_history(days: i64) -> Option<PathBuf> {
     let now = now_ms();
     let evs = events::query("System", now - days * 86_400_000, Some(now));
@@ -372,6 +449,8 @@ pub fn install_hooks() {
     let d = dir();
     let _ = std::fs::create_dir_all(&d);
     let _ = CRASH_DIR.set(d.clone());
+    #[cfg(unix)]
+    native::install(&d);
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let msg = info
@@ -395,11 +474,59 @@ pub fn install_hooks() {
         let _ = std::fs::write(d.join("last_panic.txt"), text);
         prev(info);
     }));
+    #[cfg(windows)]
     unsafe {
         windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(exception_filter));
     }
 }
 
+/// Unix: note fatal signals (segfault, abort, …) so the next start can report them.
+/// The handler only uses async-signal-safe calls: open, write, close, raise.
+#[cfg(unix)]
+mod native {
+    use std::ffi::CString;
+    use std::sync::OnceLock;
+
+    static PATH: OnceLock<CString> = OnceLock::new();
+    static MESSAGES: OnceLock<Vec<(libc::c_int, Vec<u8>)>> = OnceLock::new();
+    const SIGNALS: [(libc::c_int, &str); 5] = [(libc::SIGSEGV, "SIGSEGV"), (libc::SIGBUS, "SIGBUS"), (libc::SIGILL, "SIGILL"), (libc::SIGFPE, "SIGFPE"), (libc::SIGABRT, "SIGABRT")];
+
+    pub fn install(dir: &std::path::Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = CString::new(dir.join("last_exception.txt").as_os_str().as_bytes()) else { return };
+        let _ = PATH.set(path);
+        let _ = MESSAGES.set(SIGNALS.iter().map(|(sig, name)| (*sig, format!("Native crash: signal {} {} (version {})", sig, name, env!("CARGO_PKG_VERSION")).into_bytes())).collect());
+        for (sig, _) in SIGNALS {
+            unsafe {
+                let mut sa: libc::sigaction = std::mem::zeroed();
+                sa.sa_sigaction = handler as *const () as usize;
+                sa.sa_flags = libc::SA_ONSTACK | libc::SA_RESETHAND;
+                libc::sigemptyset(&mut sa.sa_mask);
+                libc::sigaction(sig, &sa, std::ptr::null_mut());
+            }
+        }
+    }
+
+    extern "C" fn handler(sig: libc::c_int) {
+        if let (Some(path), Some(msgs)) = (PATH.get(), MESSAGES.get()) {
+            if let Some((_, msg)) = msgs.iter().find(|(s, _)| *s == sig) {
+                unsafe {
+                    let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o600);
+                    if fd >= 0 {
+                        libc::write(fd, msg.as_ptr() as *const libc::c_void, msg.len());
+                        libc::close(fd);
+                    }
+                }
+            }
+        }
+        // SA_RESETHAND restored the default action: crash as usual (core dump / crash report).
+        unsafe {
+            libc::raise(sig);
+        }
+    }
+}
+
+#[cfg(windows)]
 unsafe extern "system" fn exception_filter(info: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
     if let Some(d) = CRASH_DIR.get() {
         let (code, addr) = unsafe {

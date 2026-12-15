@@ -4,7 +4,7 @@ use crate::i18n::{t, td};
 use crate::config::{default_templates, ColumnId, Columns, Config, Template, ViewState, NAME_MIN_W};
 use crate::model::*;
 use crate::monitor::{Command, Monitor, Snapshot};
-use crate::providers::win;
+use crate::platform;
 use crate::snapshot::{self, SnapKind, SnapMeta, SnapRow};
 use crate::theme::{self, *};
 use eframe::egui::{
@@ -289,8 +289,8 @@ impl DMonitorApp {
             save_dialog: None,
             rename: None,
             dirty: None,
-            elevated: win::is_elevated(),
-            computer: win::computer_name(),
+            elevated: platform::is_elevated(),
+            computer: platform::computer_name(),
             focus_search: false,
             snap_tx,
             snap_rx,
@@ -1979,7 +1979,7 @@ impl DMonitorApp {
             if ui.button(t("Open folder")).clicked() {
                 let d = self.cfg.snapshot_dir();
                 let _ = std::fs::create_dir_all(&d);
-                win::reveal_in_explorer(&d);
+                platform::reveal_in_explorer(&d);
             }
         });
         ui.checkbox(&mut self.cfg.snapshot_clipboard, t("Also copy the image to the clipboard"));
@@ -2004,7 +2004,7 @@ impl DMonitorApp {
             if ui.button(t("Open folder")).clicked() {
                 let d = self.cfg.log_dir();
                 let _ = std::fs::create_dir_all(&d);
-                win::reveal_in_explorer(&d);
+                platform::reveal_in_explorer(&d);
             }
         });
 
@@ -2028,19 +2028,32 @@ impl DMonitorApp {
         });
         let mut portable = crate::config::is_portable();
         if ui
-            .checkbox(&mut portable, t("Portable mode (keep settings in dmonitor.json next to the exe)"))
-            .on_hover_text(t("Handy on a USB stick: the app then leaves nothing in %APPDATA%."))
+            .checkbox(
+                &mut portable,
+                if cfg!(windows) { t("Portable mode (keep settings in dmonitor.json next to the exe)") } else { t("Portable mode (keep settings in dmonitor.json next to the program)") },
+            )
+            .on_hover_text(if cfg!(windows) { t("Handy on a USB stick: the app then leaves nothing in %APPDATA%.") } else { t("Handy on a USB stick: the app then leaves nothing in your user folder.") })
             .changed()
         {
             match self.cfg.set_portable(portable) {
-                Ok(()) => self.toast(if portable { t("Portable mode on") } else { t("Settings moved back to %APPDATA%") }, None, false),
+                Ok(()) => self.toast(
+                    if portable {
+                        t("Portable mode on")
+                    } else if cfg!(windows) {
+                        t("Settings moved back to %APPDATA%")
+                    } else {
+                        t("Settings moved back to your user folder")
+                    },
+                    None,
+                    false,
+                ),
                 Err(e) => self.toast(tr!("Could not switch: {}", e), None, true),
             }
         }
         if ui.button(format!("{}  {}", ph::FOLDER_OPEN, t("Open config folder"))).clicked() {
             let d = crate::config::app_dir();
             let _ = std::fs::create_dir_all(&d);
-            win::reveal_in_explorer(&d);
+            platform::reveal_in_explorer(&d);
         }
 
         self.update_settings(ui);
@@ -2095,14 +2108,34 @@ impl DMonitorApp {
     }
 
     fn hardware_access_ui(&mut self, ui: &mut Ui) {
-        use crate::providers::pawnio;
         section(ui, t("Hardware access"));
+        #[cfg(windows)]
+        self.hardware_access_windows(ui);
+        #[cfg(not(windows))]
+        {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(if self.elevated { ph::SHIELD_CHECK } else { ph::INFO }).color(TEXT_DIM));
+                ui.label(if self.elevated { t("Running as root") } else { t("Running as a normal user (recommended)") });
+            });
+            ui.add(egui::Label::new(RichText::new(crate::providers::access_status()).size(12.5)).wrap());
+            let hint = if cfg!(target_os = "macos") {
+                t("Sensors come from the SMC and IOKit; nothing needs to be installed.")
+            } else {
+                t("DMonitor never asks for root. Root-only readings appear when it runs as root, e.g. `sudo dmonitor --dump` for a one-off list.")
+            };
+            ui.label(RichText::new(hint).size(11.5).color(TEXT_FAINT));
+        }
+    }
+
+    #[cfg(windows)]
+    fn hardware_access_windows(&mut self, ui: &mut Ui) {
+        use crate::providers::pawnio;
         let ok = |b: bool| if b { (ph::CHECK_CIRCLE, OK) } else { (ph::WARNING, WARN) };
         let (i, c) = ok(self.elevated);
         ui.horizontal(|ui| {
             ui.label(RichText::new(i).color(c));
             ui.label(if self.elevated { t("Running as administrator") } else { t("Not running as administrator") });
-            if !self.elevated && ui.button(format!("{}  {}", ph::SHIELD, t("Restart as administrator"))).clicked() && win::restart_elevated() {
+            if !self.elevated && ui.button(format!("{}  {}", ph::SHIELD, t("Restart as administrator"))).clicked() && platform::restart_elevated() {
                 self.cfg.save();
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -2149,16 +2182,17 @@ impl DMonitorApp {
             let count: usize = snap.hardware.iter().flat_map(|h| &h.groups).map(|g| g.sensors.iter().map(|s| 1 + s.children.len()).sum::<usize>()).sum();
             ui.label(RichText::new(tr!("{} devices  ·  {} sensors", snap.hardware.len(), count)).size(12.0).color(TEXT_FAINT));
             if self.elevated {
-                ui.label(RichText::new(format!("{} {}", ph::SHIELD_CHECK, t("Administrator"))).size(12.0).color(TEXT_FAINT));
-            } else {
+                ui.label(RichText::new(format!("{} {}", ph::SHIELD_CHECK, if cfg!(windows) { t("Administrator") } else { "root" })).size(12.0).color(TEXT_FAINT));
+            } else if platform::CAN_ELEVATE {
                 let r = ui
                     .add(egui::Label::new(RichText::new(format!("{} {}", ph::SHIELD, t("Run as administrator"))).size(12.0).color(TEXT_DIM)).sense(Sense::click()))
                     .on_hover_text(t("Restart DMonitor elevated. Not required on most systems, but some vendor interfaces only answer to admin processes."));
-                if r.clicked() && win::restart_elevated() {
+                if r.clicked() && platform::restart_elevated() {
                     self.cfg.save();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
+            #[cfg(windows)]
             if !crate::providers::pawnio::msr_active() && crate::providers::pawnio::is_intel_cpu() {
                 let r = ui
                     .add(egui::Label::new(RichText::new(format!("{} {}", ph::THERMOMETER_HOT, t("Per-core temps off"))).size(12.0).color(WARN)).sense(Sense::click()))
@@ -2181,7 +2215,7 @@ impl DMonitorApp {
                         )
                         .on_hover_text(t("Click to open the log folder"));
                     if r.clicked() {
-                        win::reveal_in_explorer(p);
+                        platform::reveal_in_explorer(p);
                     }
                 }
                 None => {
@@ -2246,7 +2280,7 @@ impl DMonitorApp {
                 });
         });
         if let Some(p) = open_path {
-            win::reveal_in_explorer(&p);
+            platform::reveal_in_explorer(&p);
         }
         if open_update {
             self.update_open = true;

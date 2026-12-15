@@ -344,7 +344,8 @@ impl Default for Config {
     }
 }
 
-/// Portable mode: a `dmonitor.json` next to the executable is used instead of %APPDATA%.
+/// Portable mode: a `dmonitor.json` next to the executable is used instead of the
+/// per-user folder (%APPDATA% on Windows, ~/.config on Linux, ~/Library/Application Support on macOS).
 pub fn portable_path() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(|d| d.join("dmonitor.json"))
 }
@@ -359,13 +360,22 @@ pub fn app_dir() -> PathBuf {
             return d.to_path_buf();
         }
     }
+    #[cfg(windows)]
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(target_os = "macos")]
+    let base = home().join("Library").join("Application Support");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config"));
     base.join("DMonitor")
 }
 
+fn home() -> PathBuf {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
 fn user_dir(sub: &str) -> PathBuf {
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join(sub).join("DMonitor")
+    home().join(sub).join("DMonitor")
 }
 
 impl Config {
@@ -411,7 +421,7 @@ impl Config {
         }
     }
 
-    /// Switch between portable (next to the exe) and per-user (%APPDATA%) storage.
+    /// Switch between portable (next to the exe) and per-user storage.
     pub fn set_portable(&self, on: bool) -> std::io::Result<()> {
         let Some(p) = portable_path() else { return Ok(()) };
         if on {
