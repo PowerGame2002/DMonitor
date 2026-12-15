@@ -4,12 +4,19 @@
 
 .DESCRIPTION
   1. Sets the version in Cargo.toml
-  2. Builds the release exe
-  3. Commits "Release vX.Y.Z", tags it and pushes both to GitHub
-  4. Creates the GitHub release with DMonitor.exe attached
+  2. Builds once locally as a check (this also updates Cargo.lock)
+  3. Commits "Release vX.Y.Z", tags it (the release notes go into the tag message)
+     and pushes both to GitHub
+  4. GitHub Actions (.github/workflows/release.yml) then builds the Windows exe on a
+     GitHub-hosted runner, has it signed by SignPath (once that is set up: approve the
+     signing request in SignPath), builds the Linux and macOS packages and creates the
+     GitHub release with all of them.
 
-  Every DMonitor with "Check for updates automatically" on (the default) then
-  offers the new version at its next start, or within a day if it keeps running.
+  Releases are built in CI, not on this PC, so only reviewed source from the repository
+  ends up in a release (this is also what SignPath requires for signing).
+
+  Every DMonitor with "Check for updates automatically" on (the default) then offers
+  the new version at its next start, or within a day if it keeps running.
 
 .EXAMPLE
   .\scripts\release.ps1 0.2.0 -Notes "- New: ...`n- Fixed: ..."
@@ -34,6 +41,7 @@ $tag = "v$Version"
 if (git status --porcelain) { throw "Commit (or stash) your changes first." }
 if (git tag -l $tag) { throw "Tag $tag already exists." }
 if (-not (git remote)) { throw "No git remote. Push the repository to GitHub first." }
+if ($NotesFile) { $Notes = [IO.File]::ReadAllText((Resolve-Path $NotesFile).Path) }
 
 # 1. Version in Cargo.toml (the first `version = ` line is the [package] one)
 $tomlPath = (Resolve-Path Cargo.toml).Path
@@ -41,27 +49,27 @@ $toml = [IO.File]::ReadAllText($tomlPath)
 $toml = ([regex]'(?m)^version\s*=\s*"[^"]*"').Replace($toml, "version = `"$Version`"", 1)
 [IO.File]::WriteAllText($tomlPath, $toml)   # UTF-8 without BOM
 
-# 2. Build (close any DMonitor started from target\release first, or the exe is locked)
+# 2. Local check build (close any DMonitor started from target\release first, or the exe is locked)
 cargo build --release
 if ($LASTEXITCODE -ne 0) { git checkout -- Cargo.toml Cargo.lock; throw "Build failed" }
-$dist = Join-Path (Get-Location) 'target\dist'
-New-Item -ItemType Directory -Force $dist | Out-Null
-$exe = Join-Path $dist 'DMonitor.exe'
-Copy-Item 'target\release\dmonitor.exe' $exe -Force
 
-# 3. Commit, tag, push
+# 3. Commit, tag (notes in the tag message: the release workflow uses them), push
 git add Cargo.toml Cargo.lock
 git commit -m "Release $tag"
-git tag -a $tag -m "DMonitor $tag"
+if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
+$msgFile = Join-Path ([IO.Path]::GetTempPath()) "dmonitor-tag-$tag.txt"
+$msg = "DMonitor $tag"
+if ($Notes.Trim()) { $msg += "`n`n" + $Notes.Trim() }
+[IO.File]::WriteAllText($msgFile, $msg + "`n")
+git tag -a $tag -F $msgFile
+$tagged = $LASTEXITCODE
+Remove-Item $msgFile -ErrorAction SilentlyContinue
+if ($tagged -ne 0) { throw "git tag failed" }
 git push origin HEAD $tag
 if ($LASTEXITCODE -ne 0) { throw "git push failed" }
 
-# 4. GitHub release (the updater downloads the attached .exe)
-$ghArgs = @('release', 'create', $tag, $exe, '--title', "DMonitor $tag")
-if ($NotesFile) { $ghArgs += @('--notes-file', $NotesFile) }
-elseif ($Notes) { $ghArgs += @('--notes', $Notes) }
-else { $ghArgs += '--generate-notes' }
-gh @ghArgs
-if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
-
-Write-Host "`nDMonitor $tag published." -ForegroundColor Green
+# 4. The rest happens in GitHub Actions
+$repo = (gh repo view --json nameWithOwner --jq .nameWithOwner) 2>$null
+Write-Host "`n$tag pushed. GitHub Actions now builds, signs and publishes the release." -ForegroundColor Green
+if ($repo) { Write-Host "Follow it at https://github.com/$repo/actions/workflows/release.yml" }
+Write-Host "Once SignPath is set up, approve the signing request there, or the release waits (2 hours at most)."

@@ -3,7 +3,9 @@ name = "dmonitor"
 version = "0.1.0"
 edition = "2021"
 description = "DMonitor - modern hardware sensor monitor for Windows, Linux and macOS"
-authors = ["DMonitor"]
+authors = ["DMonitor contributors"]
+license = "MIT"
+repository = "https://github.com/tothdavid201/DMonitor"
 build = "build.rs"
 
 [dependencies]

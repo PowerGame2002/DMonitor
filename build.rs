@@ -15,7 +15,7 @@ fn main() {
         res.set("ProductName", "DMonitor");
         res.set("FileDescription", "DMonitor - hardware sensor monitor");
         res.set("CompanyName", "DMonitor");
-        res.set("LegalCopyright", "DMonitor");
+        res.set("LegalCopyright", "Copyright (c) 2026 DMonitor contributors, MIT License");
         if let Err(e) = res.compile() {
             println!("cargo:warning=icon resource not embedded: {e}");
         }

@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://tothdavid201.github.io/DMonitor/">Weboldal</a>
   &nbsp;·&nbsp;
-  <a href="https://tothdavid201.github.io/DMonitor/">Weboldal</a>
+  <a href="CODE_SIGNING_POLICY.md">Kódaláírás és adatvédelem</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/tothdavid201/DMonitor/releases">Kiadások</a>
 </p>
@@ -54,6 +54,8 @@
 | **Tárolók** | NVMe állapot (SMART), aktivitás, sebesség, IOPS, késleltetés, foglaltság | Aktivitás, sebesség, IOPS, késleltetés, foglaltság csatolási pontonként; NVMe állapot (**root**) | Kötetenként foglaltság és olvasási / írási sebesség |
 | **Crash Watch** | Eseménynapló: kékhalál, leállás, programösszeomlás, GPU reset, WHEA | systemd journal: kernelpánik (pstore), váratlan leállás, core dump, GPU lefagyás / Xid, MCE, OOM killer, I/O hibák | Pánik- és összeomlás-jelentések, a kernel „előző leállás oka” bejegyzése |
 | **Önfrissítés** | Kicseréli az exét | Kicseréli a programfájlt (ha a felhasználód írhatja) | Kicseréli a `DMonitor.app`-ot |
+
+**Windows:** letöltés után indítsd el, telepíteni nem kell (hordozható módban a beállítások az exe mellett vannak, egyébként a `%APPDATA%\DMonitor` mappában). A [SignPath Foundation](https://signpath.org/) általi kódaláírás beállítása folyamatban van; az első aláírt kiadásig a Windows SmartScreen figyelmeztetést mutat a letöltött exére („Ismeretlen közzétevő”): kattints a **További információ → Futtatás mindenképp** gombra. Az aláírt kiadásoknál a közzétevő **SignPath Foundation**. Részletek: [Kódaláírás és adatvédelem](#kódaláírás-és-adatvédelem).
 
 **Linux:** kicsomagolás után `./dmonitor` (X11 vagy Wayland, OpenGL). Nem kell hozzá driver és root sem; root jog csak a CPU package fogyasztását (a RAPL energiaszámlálók a Linux 5.10 óta csak rootként olvashatók) és az NVMe állapotot adja hozzá: egyszeri listához `sudo ./dmonitor --dump`. A Crash Watch a rendszernaplót (journal) olvassa: a legtöbb disztribúción a felhasználód eléri (`systemd-journal`, `adm` vagy `wheel` csoport), és az előző indítás végét csak tartós (persistent) journal mutatja. Az archívumban lévő `README.txt` leírja, hogyan kerül a DMonitor az alkalmazásmenübe.
 
@@ -114,13 +116,13 @@ Rendszerösszeomlás után az ablak magától megnyílik; élő eseménynél ér
 
 A DMonitor indításkor (és futás közben naponta egyszer) megnézi a GitHubon a legújabb kiadást. Ha van újabb, a fejlécben megjelenik egy zöld **Update** gomb és egy értesítés. Az **Install & restart** letölti a rendszerednek való csomagot (`DMonitor.exe`, `DMonitor-linux-x86_64.tar.gz` vagy `DMonitor-macos.zip`), ellenőrzi a méretét és az SHA-256 lenyomatát (a GitHub által közölt digest alapján), a helyére teszi az új verziót (Windows: exe csere; Linux: a programfájl cseréje egyetlen atomi lépésben; macOS: a `DMonitor.app` cseréje), és újraindul. A HTTPS Windowson WinHTTP, máshol rustls, és csak GitHubos `https://` címet fogad el. Egy verzió kihagyható („Skip this version”), az automatikus ellenőrzés kikapcsolható: Beállítások → *Updates*. Az ellenőrzés egyetlen kérés az `api.github.com` felé, a gépről semmilyen adatot nem küld.
 
-**Új verzió kiadása** (fejlesztőknek): egy parancs, ami átírja a verziót a `Cargo.toml`-ban, lefordítja az exét, commitol, taggel, pushol, és létrehozza a GitHub kiadást a `DMonitor.exe`-vel:
+**Új verzió kiadása** (fejlesztőknek): egy parancs, ami átírja a verziót a `Cargo.toml`-ban, ellenőrzi, hogy lefordul-e, commitol, taggel (a kiadási megjegyzés a tag üzenetébe kerül) és pushol:
 
 ```powershell
 .\scripts\release.ps1 0.2.0 -Notes "- Új: ...`n- Javítás: ..."
 ```
 
-A futó DMonitorok a következő indításkor (vagy legkésőbb egy napon belül) felajánlják a frissítést. A Linux- és macOS-csomagokat a GitHub Actions fordítja, próbafuttatja és csatolja a kiadáshoz (`.github/workflows/build-unix.yml`, amit a kiadási workflow a kiadás tagjével hív meg). Saját fordításhoz: Linuxon `scripts/package-linux.sh`, Macen `scripts/package-macos.sh`.
+A tag elindítja a kiadási workflow-t (`.github/workflows/release.yml`) a GitHub Actionsben: a GitHub saját Windows-gépén lefordítja és teszteli a `DMonitor.exe`-t, aláíratja a SignPath-szal (minden aláírási kérést kézzel kell jóváhagyni), lefordítja és próbafuttatja a Linux- és macOS-csomagokat (`.github/workflows/build-unix.yml`), végül egyszerre mindhárom fájllal létrehozza a GitHub kiadást. Kiadott fájl sosem személyes gépen készül. A futó DMonitorok a következő indításkor (vagy legkésőbb egy napon belül) felajánlják a frissítést. Saját fordításhoz: Linuxon `scripts/package-linux.sh`, Macen `scripts/package-macos.sh`.
 
 ### Korlátok
 
@@ -173,3 +175,13 @@ src/
 ```
 
 Renderer: eframe/egui **glow (OpenGL)** minden rendszeren. A wgpu-t is kipróbáltam, de DX12-vel ~380 MB memóriát használt, mert mindkét GPU-n létrehoz egy próbaeszközt. OpenGL-lel kb. 170 MB NVML nélkül, és az exe 10,5 MB.
+
+## Kódaláírás és adatvédelem
+
+A Windowsos kiadásokat ingyenesen a SignPath írja alá: *Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).* Csak a GitHub Actions által, a repó tagelt forráskódjából fordított fájlok kapnak aláírást, és minden aláírási kérést a karbantartó hagy jóvá. Részletek (angolul): [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+
+A DMonitor semmilyen telemetriát, szenzoradatot vagy crash-adatot nem küld sehova. Egyetlen automatikus hálózati kérése a frissítéskeresés (indításkor és naponta egyszer egy kérés az `api.github.com` felé, ami csak `DMonitor/<verzió>` néven azonosítja magát), és ez a Beállítások → *Updates* részben kikapcsolható. Letöltés (frissítés, PawnIO driver) csak akkor történik, ha rákattintasz.
+
+## Licenc
+
+[MIT](LICENSE). A mellékelt PawnIO `IntelMSR` modul licence LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)).

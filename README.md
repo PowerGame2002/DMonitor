@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://tothdavid201.github.io/DMonitor/">Website</a>
   &nbsp;·&nbsp;
-  <a href="https://tothdavid201.github.io/DMonitor/">Website</a>
+  <a href="CODE_SIGNING_POLICY.md">Code signing &amp; privacy</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/tothdavid201/DMonitor/releases">Releases</a>
 </p>
@@ -54,6 +54,8 @@
 | **Storage** | NVMe health (SMART), activity, rates, IOPS, latency, space | Activity, rates, IOPS, latency, space per mount; NVMe health (**root**) | Space and read / write rates per volume |
 | **Crash Watch** | Event Log: blue screens, shutdowns, app crashes, GPU resets, WHEA | systemd journal: kernel panics (pstore), unexpected shutdowns, core dumps, GPU hangs / Xid, MCE, OOM killer, I/O errors | Panic and crash reports, the kernel's "previous shutdown cause" |
 | **Self-update** | Swaps the exe | Replaces the binary (when its file is writable by you) | Swaps `DMonitor.app` |
+
+**Windows:** download and run, nothing to install (settings live next to the exe in portable mode, or in `%APPDATA%\DMonitor`). Code signing through [SignPath Foundation](https://signpath.org/) is being set up; until the first signed release, Windows shows a SmartScreen warning ("Unknown publisher") for the downloaded exe: click **More info → Run anyway**. Signed releases show **SignPath Foundation** as the publisher. See [Code signing and privacy](#code-signing-and-privacy).
 
 **Linux:** unpack and run `./dmonitor` (X11 or Wayland, OpenGL). No driver and no root needed; root only adds CPU package power (the RAPL energy counters are root-only since Linux 5.10) and NVMe health: `sudo ./dmonitor --dump` shows them once. Crash Watch reads the system journal: on most distributions your user can (groups `systemd-journal`, `adm` or `wheel`), and only a persistent journal shows how the previous boot ended. `README.txt` in the archive shows how to add DMonitor to the app menu.
 
@@ -114,13 +116,13 @@ After a system crash the window opens by itself; live incidents raise a notifica
 
 At start (and once a day while running) DMonitor looks for the latest release on GitHub. When there is a newer one, a green **Update** button and a notification appear. **Install & restart** downloads the package for your system (`DMonitor.exe`, `DMonitor-linux-x86_64.tar.gz` or `DMonitor-macos.zip`), checks its size and SHA-256 (against GitHub's published digest), puts the new version in place (Windows: swaps the exe; Linux: replaces the binary in one atomic step; macOS: swaps `DMonitor.app`) and restarts. HTTPS uses WinHTTP on Windows and rustls elsewhere, and only `https://` addresses on GitHub are accepted. You can skip a version ("Skip this version") or turn the check off in Settings → *Updates*. The check is a single request to `api.github.com`; nothing about your PC is sent.
 
-**Publishing a new version** (for developers): one command sets the version in `Cargo.toml`, builds the exe, commits, tags, pushes and creates the GitHub release with `DMonitor.exe` attached:
+**Publishing a new version** (for developers): one command sets the version in `Cargo.toml`, checks that it builds, commits, tags (with the release notes in the tag message) and pushes:
 
 ```powershell
 .\scripts\release.ps1 0.2.0 -Notes "- New: ...`n- Fixed: ..."
 ```
 
-Running copies of DMonitor offer the update at their next start (or within a day). The Linux and macOS packages are built, smoke-tested and attached to the release by GitHub Actions (`.github/workflows/build-unix.yml`, which the release workflow calls with the release tag). To build them yourself: `scripts/package-linux.sh` on Linux, `scripts/package-macos.sh` on a Mac.
+The tag starts the release workflow (`.github/workflows/release.yml`) on GitHub Actions: it builds and tests `DMonitor.exe` on a GitHub-hosted Windows runner, has it signed by SignPath (each signing request is approved by hand), builds and smoke-tests the Linux and macOS packages (`.github/workflows/build-unix.yml`), then creates the GitHub release with all three files at once. Release files are never built on a personal computer. Running copies of DMonitor offer the update at their next start (or within a day). To build the packages yourself: `scripts/package-linux.sh` on Linux, `scripts/package-macos.sh` on a Mac.
 
 ### Limitations
 
@@ -173,3 +175,13 @@ src/
 ```
 
 Renderer: eframe/egui **glow (OpenGL)** on every OS. wgpu was tried too, but with DX12 it used ~380 MB of memory because it creates a probe device on both GPUs. With OpenGL it is about 170 MB without NVML, and the exe is about 11 MB.
+
+## Code signing and privacy
+
+Windows releases are signed for free by SignPath: *Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).* Only files built by GitHub Actions from this repository's tagged source are signed, and every signing request is approved by the maintainer. Details: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+
+DMonitor sends no telemetry, sensor data or crash data anywhere. Its only automatic network request is the update check (one request to `api.github.com` at start and once a day, identifying itself only as `DMonitor/<version>`), which Settings → *Updates* turns off. Downloads (an update, the PawnIO driver) happen only when you click them.
+
+## License
+
+[MIT](LICENSE). The bundled PawnIO `IntelMSR` module is LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)).

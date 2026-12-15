@@ -1,0 +1,163 @@
+# Release build. Runs when a version tag (v1.2.3) is pushed, which scripts/release.ps1 does.
+#
+# 1. Builds and tests DMonitor.exe on a GitHub-hosted Windows runner.
+# 2. Has it signed by SignPath (free for open source, certificate by SignPath Foundation),
+#    once the SignPath settings below exist. Until then the release ships unsigned.
+# 3. Builds the Linux and macOS packages (build-unix.yml).
+# 4. Creates the GitHub release with all three files at once, so the built-in updater
+#    never sees a half-finished release.
+#
+# Run it by hand (Actions → Release → Run workflow) to test the builds: nothing is
+# signed or published then.
+#
+# SignPath settings (GitHub → Settings → Secrets and variables → Actions):
+#   secret   SIGNPATH_API_TOKEN        API token of the SignPath CI user
+#   variable SIGNPATH_ORGANIZATION_ID  SignPath organization ID
+#   variable SIGNPATH_PROJECT_SLUG     optional, default "DMonitor"
+#   variable SIGNPATH_POLICY_SLUG      optional, default "release-signing"
+# The SignPath artifact configuration signs DMonitor.exe at the root of the artifact
+# (Authenticode).
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag matches the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match version $v in Cargo.toml" }
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Smoke test (--dump)
+        shell: pwsh
+        run: |
+          $out = & .\target\release\dmonitor.exe --dump | Out-String
+          $out
+          if ($out -notmatch '\[Processor\]' -or $out -notmatch '\[Memory\]') { throw "--dump is missing sections" }
+      - name: Stage
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\dmonitor.exe dist\DMonitor.exe
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DMonitor-windows-unsigned
+          path: dist/DMonitor.exe
+          if-no-files-found: error
+
+  sign:
+    name: Sign (SignPath)
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: windows-latest
+    steps:
+      - name: Submit to SignPath and wait for approval
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'DMonitor' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.windows.outputs.artifact-id }}
+          wait-for-completion: true
+          # Each request is approved by hand in SignPath: allow up to two hours for that.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed
+      - name: Check the signature
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature signed\DMonitor.exe
+          "Status: $($sig.Status)"
+          "Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "The signature is not valid: $($sig.StatusMessage)" }
+          if ($sig.SignerCertificate.Subject -notmatch 'SignPath Foundation') { throw "Unexpected signer" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DMonitor-windows-signed
+          path: signed/DMonitor.exe
+          if-no-files-found: error
+
+  unix:
+    name: Linux and macOS
+    uses: ./.github/workflows/build-unix.yml
+    # build-unix.yml declares a job that can upload to a release (skipped here, as the
+    # tag is empty), so the call has to allow it; its build jobs stay read-only.
+    permissions:
+      contents: write
+    with:
+      release-tag: ""
+
+  publish:
+    name: Publish the release
+    needs: [windows, sign, unix]
+    # `sign` is skipped until SignPath is set up; a failed signing stops the release.
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v')
+      && needs.windows.result == 'success' && needs.unix.result == 'success'
+      && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.sign.result == 'success' && 'DMonitor-windows-signed' || 'DMonitor-windows-unsigned' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DMonitor-linux-x86_64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DMonitor-macos
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SIGNED: ${{ needs.sign.result == 'success' }}
+        run: |
+          ls -l DMonitor.exe DMonitor-linux-x86_64.tar.gz DMonitor-macos.zip
+          # Release notes: the message of the annotated tag (release.ps1 puts them there),
+          # or notes generated from the commits when the tag only says "DMonitor vX.Y.Z".
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')
+          type=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type')
+          notes=""
+          if [ "$type" = "tag" ]; then
+            notes=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.message' | sed '/^-----BEGIN PGP SIGNATURE-----/,$d')
+          fi
+          body=$(printf '%s\n' "$notes" | sed "1{/^DMonitor $TAG\$/d}" | sed '/./,$!d')
+          if [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
+            printf '%s\n' "$body" > notes.md
+            notes_args=(--notes-file notes.md)
+          else
+            notes_args=(--generate-notes)
+          fi
+          if [ "$SIGNED" != "true" ]; then echo "::warning::DMonitor.exe is not code-signed (SignPath is not set up yet)"; fi
+          gh release create "$TAG" DMonitor.exe DMonitor-linux-x86_64.tar.gz DMonitor-macos.zip \
+            --title "DMonitor $TAG" "${notes_args[@]}" --repo "$GITHUB_REPOSITORY"

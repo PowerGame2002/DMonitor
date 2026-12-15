@@ -564,6 +564,8 @@ html.rm .ring, html.rm .live i, html.rm .d-g svg { animation: none; }
     <span class="sp"></span>
     <a href="https://github.com/tothdavid201/DMonitor">GitHub</a>
     <a href="https://github.com/tothdavid201/DMonitor/releases" data-t="releases"></a>
+    <a href="https://github.com/tothdavid201/DMonitor/blob/main/CODE_SIGNING_POLICY.md" data-t="csp"></a>
+    <a href="https://github.com/tothdavid201/DMonitor/blob/main/LICENSE" data-t="lic"></a>
     <span data-t="pawnio"></span>
   </footer>
 </section>
@@ -629,10 +631,10 @@ const T = {
     s2dMac: 'The app is ad-hoc signed but not notarized yet, so the first start needs right-click, Open (or Privacy & Security, Open Anyway).',
     s3tLin: 'Optional: root', s3dLin: 'CPU package power and NVMe health are root-only on Linux: sudo ./dmonitor --dump lists them once.',
     s3tMac: 'Updates built in', s3dMac: 'DMonitor checks GitHub for new releases and swaps DMonitor.app in place after a SHA-256 check.',
-    s2t: 'Start it', s2d: 'It starts as administrator for the per-core data. The exe is not code-signed yet, so SmartScreen may ask: More info, then Run anyway.',
+    s2t: 'Start it', s2d: 'It starts as administrator for the per-core data. Code signing through SignPath Foundation is on its way; until then SmartScreen may ask: More info, then Run anyway.',
     s3t: 'Optional: PawnIO', s3d: 'For per-core CPU temperatures, install the PawnIO driver with one button in Settings, Hardware access.',
     uk: 'UPDATE AVAILABLE', uv: 'SHA-256 verified · Install & restart',
-    footLive: 'Live · 150 sensors · Crash watch', pawnio: 'Includes the PawnIO IntelMSR module (LGPL-2.1).'
+    footLive: 'Live · 150 sensors · Crash watch', csp: 'Code signing & privacy', lic: 'MIT License', pawnio: 'Includes the PawnIO IntelMSR module (LGPL-2.1).'
   },
   hu: {
     lSensors: 'TALÁLT SZENZOR', lRead: 'Szenzorok olvasása…', lLive: 'Élő.',
@@ -666,10 +668,10 @@ const T = {
     s2dMac: 'Az app ad-hoc aláírt, de még nincs notarizálva, ezért az első indításhoz jobb klikk, Megnyitás kell (vagy Adatvédelem és biztonság, Megnyitás mindenképp).',
     s3tLin: 'Opcionális: root', s3dLin: 'Linuxon a CPU package fogyasztása és az NVMe állapot csak rootként olvasható: a sudo ./dmonitor --dump egyszer kilistázza.',
     s3tMac: 'Beépített frissítés', s3dMac: 'A DMonitor a GitHubon keresi az új kiadást, és SHA-256 ellenőrzés után a helyén cseréli a DMonitor.app-ot.',
-    s2t: 'Indítsd el', s2d: 'Rendszergazdaként indul a magonkénti adatok miatt. Az exe még nincs aláírva, így a SmartScreen rákérdezhet: További információ, majd Futtatás mindenképp.',
+    s2t: 'Indítsd el', s2d: 'Rendszergazdaként indul a magonkénti adatok miatt. A SignPath Foundation általi kódaláírás folyamatban van; addig a SmartScreen rákérdezhet: További információ, majd Futtatás mindenképp.',
     s3t: 'Opcionális: PawnIO', s3d: 'A magonkénti CPU hőfokhoz telepítsd a PawnIO drivert egy gombbal: Beállítások, Hardverhozzáférés.',
     uk: 'FRISSÍTÉS ELÉRHETŐ', uv: 'SHA-256 ellenőrizve · Telepítés és újraindítás',
-    footLive: 'Élő · 150 szenzor · Crash-figyelő', pawnio: 'Tartalmazza a PawnIO IntelMSR modult (LGPL-2.1).'
+    footLive: 'Élő · 150 szenzor · Crash-figyelő', csp: 'Kódaláírás és adatvédelem', lic: 'MIT licenc', pawnio: 'Tartalmazza a PawnIO IntelMSR modult (LGPL-2.1).'
   }
 };
 const FEAT = [
