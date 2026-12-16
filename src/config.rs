@@ -315,6 +315,8 @@ pub struct Config {
     pub tray_fill: bool,
     /// Closing the window hides it while tray icons are shown.
     pub tray_keep: bool,
+    /// When started at sign-in: minimized, or hidden in the tray with `tray_keep`.
+    pub start_minimized: bool,
 }
 
 impl Default for Config {
@@ -349,6 +351,7 @@ impl Default for Config {
             tray: Vec::new(),
             tray_fill: true,
             tray_keep: false,
+            start_minimized: true,
         }
     }
 }

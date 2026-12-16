@@ -293,4 +293,14 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Add a sensor…", "Szenzor hozzáadása…"),
     ("Keep running in the tray (closing or minimizing hides the window there)", "Fusson tovább a tálcán (bezáráskor és kis méretre váltáskor oda rejti az ablakot)"),
     ("With no sensor picked, the DMonitor icon stands in the tray. Click an icon to bring the window back; “Quit DMonitor” in its menu quits.", "Ha nincs kiválasztott szenzor, a DMonitor ikonja áll a tálcán. Az ikonra kattintva visszajön az ablak; a menüjében a „Kilépés a DMonitorból” lép ki."),
+    // Startup
+    ("Startup", "Indítás"),
+    ("Start DMonitor when I sign in", "A DMonitor induljon el bejelentkezéskor"),
+    ("Starts as administrator without a UAC prompt (a task named DMonitor in Task Scheduler).", "Rendszergazdaként indul, UAC-kérdés nélkül (DMonitor nevű feladat a Feladatütemezőben)."),
+    ("Listed under Startup apps in Windows Settings.", "A Windows Beállítások indítási alkalmazásai között jelenik meg."),
+    ("Start minimized", "Indítás kis méretben"),
+    ("Only when started at sign-in. With “Keep running in the tray” on, DMonitor starts hidden in the tray.", "Csak bejelentkezéskori indításnál. Bekapcsolt „Fusson tovább a tálcán” mellett rejtve, a tálcán indul."),
+    ("Removing the startup task needs administrator rights.", "Az indítási feladat törléséhez rendszergazdai jog kell."),
+    ("Creating the startup task needs administrator rights: start DMonitor as administrator, or turn off “Always start as administrator”.", "Az indítási feladat létrehozásához rendszergazdai jog kell: indítsd a DMonitort rendszergazdaként, vagy kapcsold ki az „Indítás mindig rendszergazdaként” opciót."),
+    ("Move DMonitor.app to the Applications folder first, then turn this on again.", "Előbb tedd a DMonitor.app-ot az Alkalmazások mappába, aztán kapcsold be újra."),
 ];

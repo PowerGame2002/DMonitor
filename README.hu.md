@@ -35,6 +35,7 @@
 | **Snapshot** 📷 | A látható sorokat **teljes hosszban** (nem csak a képernyőn látszó részt) szép PNG kártyára rendereli: logó, gépnév, idő, sablonnév, mini grafikonok. Mentés a `Képek/DMonitor` (`Pictures/DMonitor`) mappába és vágólapra. `Ctrl+S` / `F12`, 1×/2×/3× felbontás. |
 | **Kedvencek** ★ | Bármely szenzor kitűzhető (dupla katt / jobb klikk), a lista tetején jelenik meg. |
 | **Tálca / menüsor** | Szenzorválasztás a Beállítások → *Tálca* részben (vagy bármely hőmérséklet-, terhelés- vagy teljesítményszenzorra jobb klikk → **Megjelenítés a tálcán**), akár többre is. Mindegyik egy kis csempe lesz az értékével, és a csempe színe a hőfokot követi: hidegen cián, aztán zöld, a *Meleg ettől* értéktől sárga, a *Forró ettől* értéktől piros (a terhelés 0 és 100 % között). Windowson és Linuxon szenzoronként egy ikon, a macOS menüsorában a csempék egymás mellett. Lekicsinyített ablaknál is frissülnek. A **Fusson tovább a tálcán** opcióval a bezárás és a kis méretre váltás a tálcára rejti az ablakot (ha nincs kiválasztott szenzor, a DMonitor ikonja áll ott). A csempére kattintva megnyílik a DMonitor, jobb klikkel eltávolítható, vagy kiléphetsz. A Beállítások → *Tálca* élő előnézettel listázza őket. A Windows az új ikonokat először az óra melletti **^** nyíl alá teszi: húzd őket a tálcára (vagy használd a *Tálcabeállítások…* gombot), és a Windows ott tartja őket. |
+| **Indítás bejelentkezéskor** | Beállítások → *Indítás*: **A DMonitor induljon el bejelentkezéskor** és **Indítás kis méretben** (bekapcsolt *Fusson tovább a tálcán* mellett rejtve, a tálcán indul). Windowson, amíg a DMonitor rendszergazdaként fut (ez az alapbeállítás), ez egy *DMonitor* nevű feladat a Feladatütemezőben, amely UAC-kérdés nélkül, rendszergazdaként indítja, akkuról is; különben egy bejegyzés az indítási alkalmazások között. macOS: LaunchAgent (előbb tedd a `DMonitor.app`-ot az Alkalmazások mappába). Linux: bejegyzés a `~/.config/autostart` mappában. |
 | **Részletes grafikon** | Szenzorra kattintva alul nagy grafikon (utolsó 15 perc), hover-értékkel és Most/Min/Max/Átlag értékekkel. |
 | **Keresés** | `Ctrl+F`: szűrés eszköz-, típus- vagy szenzornévre. |
 | **CSV naplózás** | `F5`: minden szenzor CSV-be (`Dokumentumok/DMonitor/Logs`), Excel-barát. |
@@ -166,6 +167,7 @@ src/
   monitor.rs       háttérszál: mintavétel, min/max/átlag/előzmény, CSV napló
   config.rs        beállítások + nézet sablonok (ViewState)
   snapshot.rs      teljes hosszú PNG renderelés (tiny-skia + ab_glyph)
+  autostart.rs     indítás bejelentkezéskor: Feladatütemező-feladat vagy Run kulcs (Windows), LaunchAgent (macOS), XDG autostart (Linux)
   tray.rs          tálcacsempék (Windowson és Linuxon egy-egy ikon, a macOS menüsorában egy sáv; tray-icon, tiny-skia + ab_glyph rajzolja)
   crash/           Crash Watch: recorder.rs (fekete doboz), events.rs (Windows eseménynapló), journal.rs (Linux journal), diag.rs (macOS jelentések), analysis.rs (okok), report.rs (HTML), mod.rs (figyelő, session, panic hook)
   crash_view.rs    Crash Watch ablak

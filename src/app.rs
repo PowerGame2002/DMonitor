@@ -30,6 +30,8 @@ const FAV_KEY: &str = "__favorites";
 pub static SELFTEST_PANIC_AFTER: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
 /// Set by `--updated-from <version>` after a self-update.
 pub static UPDATED_FROM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// Started at sign-in with "Start minimized".
+pub static START_HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 enum Row<'a> {
     FavHeader { open: bool, count: usize },
@@ -255,6 +257,12 @@ pub struct DMonitorApp {
     /// The window is hidden in the tray.
     in_tray: bool,
     tray_shown_at: Option<Instant>,
+    /// Minimized start not settled yet (minimize, or hide until the tray icon is up).
+    start_pending: bool,
+    /// Frames drawn so far (eframe shows the window after the first one).
+    frames: u64,
+    /// Starts at sign-in (asked from the OS when the settings first open).
+    autostart_on: Option<bool>,
 }
 
 const TEMPLATE_ICONS: &[&str] = &[
@@ -324,6 +332,9 @@ impl DMonitorApp {
             quitting: false,
             in_tray: false,
             tray_shown_at: None,
+            start_pending: START_HIDDEN.get().copied().unwrap_or(false),
+            frames: 0,
+            autostart_on: None,
         };
         if let Some(from) = UPDATED_FROM.get() {
             app.toast(tr!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
@@ -660,6 +671,27 @@ impl DMonitorApp {
     fn tray_poll(&mut self, ctx: &egui::Context) {
         // "Keep running in the tray": closing or minimizing the window hides it while an icon
         // is there to bring it back (Quit in the tray menu still quits).
+        // Minimized start. eframe shows the window after its first frame, so this acts from the
+        // second one: hide it in the tray, or minimize it when the tray is off (or its icon has
+        // not come up in 15 s, so the window is never out of reach).
+        if self.start_pending && self.frames >= 1 {
+            if self.cfg.tray_keep && (self.tray.active() || self.started.elapsed() < Duration::from_secs(15)) {
+                if !self.in_tray {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    self.in_tray = true;
+                }
+                if self.tray.active() {
+                    self.start_pending = false;
+                }
+            } else {
+                if self.in_tray {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    self.in_tray = false;
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                self.start_pending = false;
+            }
+        }
         let keep = self.cfg.tray_keep && self.tray.active() && !self.quitting;
         let (close, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized == Some(true)));
         if keep && close {
@@ -2096,6 +2128,7 @@ impl DMonitorApp {
         ui.checkbox(&mut self.cfg.always_on_top, t("Always on top"));
 
         self.tray_settings_ui(ui);
+        self.startup_ui(ui);
 
         section(ui, t("Snapshots"));
         ui.horizontal(|ui| {
@@ -2223,6 +2256,39 @@ impl DMonitorApp {
             }
             self.mark_dirty();
         }
+    }
+
+    fn startup_ui(&mut self, ui: &mut Ui) {
+        section(ui, t("Startup"));
+        let faint = |ui: &mut Ui, text: &str| {
+            ui.label(RichText::new(text).size(11.0).color(TEXT_FAINT));
+        };
+        let mut on = *self.autostart_on.get_or_insert_with(crate::autostart::is_enabled);
+        if ui.checkbox(&mut on, t("Start DMonitor when I sign in")).changed() {
+            if let Err(e) = crate::autostart::set(on, self.autostart_elevated()) {
+                self.toast(e, None, true);
+            }
+            self.autostart_on = Some(crate::autostart::is_enabled());
+        }
+        if cfg!(windows) {
+            faint(
+                ui,
+                if self.cfg.run_as_admin {
+                    t("Starts as administrator without a UAC prompt (a task named DMonitor in Task Scheduler).")
+                } else {
+                    t("Listed under Startup apps in Windows Settings.")
+                },
+            );
+        }
+        if ui.checkbox(&mut self.cfg.start_minimized, t("Start minimized")).changed() {
+            self.mark_dirty();
+        }
+        faint(ui, t("Only when started at sign-in. With “Keep running in the tray” on, DMonitor starts hidden in the tray."));
+    }
+
+    /// Windows: the sign-in entry is a Task Scheduler task when DMonitor runs as administrator.
+    fn autostart_elevated(&self) -> bool {
+        cfg!(windows) && self.cfg.run_as_admin
     }
 
     fn tray_settings_ui(&mut self, ui: &mut Ui) {
@@ -2353,6 +2419,13 @@ impl DMonitorApp {
         ui.checkbox(&mut self.cfg.run_as_admin, t("Always start as administrator (recommended)"));
         if before != self.cfg.run_as_admin {
             self.mark_dirty();
+            // The sign-in entry follows: a Task Scheduler task as administrator, else the Run key.
+            if self.autostart_on == Some(true) || (self.autostart_on.is_none() && crate::autostart::is_enabled()) {
+                if let Err(e) = crate::autostart::set(true, self.cfg.run_as_admin) {
+                    self.toast(e, None, true);
+                }
+                self.autostart_on = Some(crate::autostart::is_enabled());
+            }
         }
         let installed = pawnio::installed();
         let active = pawnio::msr_active();
@@ -2513,6 +2586,10 @@ impl eframe::App for DMonitorApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.frames += 1;
+        if self.start_pending {
+            ctx.request_repaint(); // the minimized start acts on the next frame
+        }
         self.snap = self.monitor.snapshot();
         self.crash_poll();
         self.update_poll(&ctx);

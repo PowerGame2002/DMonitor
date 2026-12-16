@@ -35,6 +35,7 @@
 | **Snapshot** 📷 | Renders the visible rows **at full length** (not just what fits on screen) onto a clean PNG card: logo, time, template name, mini graphs. Saved to `Pictures/DMonitor` and copied to the clipboard. `Ctrl+S` / `F12`, 1×/2×/3× resolution. |
 | **Favorites** ★ | Pin any sensor (double-click / right-click); favorites show at the top. |
 | **Tray / menu bar** | Pick sensors in Settings → *Tray* (or right-click any temperature, load or power sensor → **Show in tray**), as many as you like. Each one becomes a small tile with its value, and the tile's color follows the temperature: cyan when cool, then green, yellow from *Warm from*, red from *Hot from* (load from 0 to 100 %). Windows and Linux show one icon per sensor, the macOS menu bar shows the tiles side by side. They keep updating while the window is minimized. With **Keep running in the tray**, closing or minimizing the window hides it in the tray (the DMonitor icon stands there when no sensor is picked). Click a tile to open DMonitor, right-click it to remove it or quit. Settings → *Tray* lists them with a live preview. Windows puts new icons under the **^** arrow next to the clock at first: drag them onto the taskbar (or use the *Taskbar settings…* button) and Windows keeps them there. |
+| **Start at sign-in** | Settings → *Startup*: **Start DMonitor when I sign in**, and **Start minimized** (with *Keep running in the tray* on, it starts hidden in the tray). On Windows, while DMonitor runs as administrator (the default), this is a Task Scheduler task named *DMonitor* that starts it as administrator without a UAC prompt, on battery too; otherwise it is an entry under Startup apps. macOS: a LaunchAgent (move `DMonitor.app` to Applications first). Linux: an entry in `~/.config/autostart`. |
 | **Detail graph** | Click a sensor for a large graph of the last 15 minutes, with hover values and Now / Min / Max / Avg. |
 | **Search** | `Ctrl+F`: filter by device, type or sensor name. |
 | **CSV logging** | `F5`: every sensor to CSV (`Documents/DMonitor/Logs`), Excel friendly. |
@@ -166,6 +167,7 @@ src/
   monitor.rs       background thread: sampling, min/max/avg/history, CSV log
   config.rs        settings + view templates (ViewState)
   snapshot.rs      full-length PNG rendering (tiny-skia + ab_glyph)
+  autostart.rs     start at sign-in: Task Scheduler task or Run key (Windows), LaunchAgent (macOS), XDG autostart (Linux)
   tray.rs          tray tiles (one icon each on Windows and Linux, one strip in the macOS menu bar; tray-icon, drawn with tiny-skia + ab_glyph)
   crash/           Crash Watch: recorder.rs (black box), events.rs (Windows Event Log), journal.rs (Linux journal), diag.rs (macOS reports), analysis.rs (causes), report.rs (HTML), mod.rs (watcher, session, panic hook)
   crash_view.rs    Crash Watch window

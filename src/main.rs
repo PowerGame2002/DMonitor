@@ -3,6 +3,7 @@
 #[macro_use]
 mod i18n;
 mod app;
+mod autostart;
 mod config;
 mod crash;
 mod fonts;
@@ -174,6 +175,12 @@ fn main() -> eframe::Result {
         .with_inner_size([1040.0, 860.0])
         .with_min_inner_size([720.0, 420.0])
         .with_icon(icon);
+    // Started at sign-in with "Start minimized": open without taking the focus; the app then
+    // minimizes the window or hides it in the tray right after its first frame.
+    if args.iter().any(|a| a == autostart::ARG) && config::Config::load().start_minimized {
+        app::START_HIDDEN.set(true).ok();
+        viewport = viewport.with_active(false);
+    }
     // Developer testing: DMONITOR_TEST_WINDOW=<w>x<h> opens a window of that size without taking
     // the keyboard focus, so layout checks do not disturb whoever is using the PC.
     if let Some((w, h)) = std::env::var("DMONITOR_TEST_WINDOW").ok().and_then(|v| {
