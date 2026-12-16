@@ -422,7 +422,7 @@ html.rm .ring, html.rm .live i, html.rm .d-g svg { animation: none; }
 <noscript><style>.loader{display:none}</style></noscript>
 
 <header class="hdr" id="hdr">
-  <a class="brand" href="#" data-go="top"><img src="logo.svg" alt="">DMonitor <span class="ver" id="ver">v0.1.0</span></a>
+  <a class="brand" href="#" data-go="top"><img src="logo.svg" alt="">DMonitor <span class="ver" id="ver">v0.1.5</span></a>
   <nav class="nav" aria-label="Sections">
     <span class="lbl" data-t="navLbl"></span>
     <a class="pill" href="#" data-go="top" data-t="nav0"></a>
@@ -552,7 +552,7 @@ html.rm .ring, html.rm .live i, html.rm .d-g svg { animation: none; }
       <img src="img/app.webp" width="1716" height="939" alt="DMonitor main window" loading="lazy">
       <div class="upd" id="upd" data-rv="pop" data-d=".14">
         <div class="uk" data-t="uk"></div>
-        <div class="ut">DMonitor 0.1.1</div>
+        <div class="ut" id="updv">DMonitor 0.1.5</div>
         <div class="hash mono" id="hash"></div>
         <div class="uv" id="uv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M7.8 12.3l2.8 2.8 5.6-6"/></svg><span data-t="uv"></span></div>
       </div>
@@ -1156,7 +1156,8 @@ function measureReveal() {
 }
 const maxScroll = () => document.documentElement.scrollHeight - H;
 const hashEl = $('#hash'), uvEl = $('#uv');
-const HASH = '65fcf9ec6793786652d37448afe3763ad9357346a76594630c730d4b3740554f';
+/* SHA-256 of the latest DMonitor.exe; replaced by the visitor's package from the latest release */
+let HASH = '3df5bdbd1c11a0a418d8de121c22cde4a777db34614ded3fc17e858f5782b56a';
 let lastLock = -1;
 function reveals() {
   const ms = maxScroll();
@@ -1265,8 +1266,12 @@ $$('.lang button').forEach(b => b.addEventListener('click', () => applyLang(b.da
 fetch('https://api.github.com/repos/tothdavid201/DMonitor/releases/latest').then(r => r.ok ? r.json() : null).then(r => {
   if (!r || !r.tag_name) return;
   $('#ver').textContent = r.tag_name;
+  $('#updv').textContent = 'DMonitor ' + r.tag_name.replace(/^v/, '');
   const pkg = (r.assets || []).find(a => a.name === ASSET);
   $$('.vtag').forEach(v => v.textContent = ASSET + ' · ' + r.tag_name + (pkg ? ' · ' + (pkg.size / 1048576).toFixed(1) + ' MB' : ''));
+  /* the update card shows the real checksum of the package this visitor would download */
+  const sha = pkg && /^sha256:([0-9a-f]{64})$/.exec(pkg.digest || '');
+  if (sha) { HASH = sha[1]; lastLock = -1; reveals(); }
 }).catch(() => {});
 
 /* ------------------------------------------------------------ boot / loader ---- */

@@ -49,12 +49,19 @@ $toml = [IO.File]::ReadAllText($tomlPath)
 $toml = ([regex]'(?m)^version\s*=\s*"[^"]*"').Replace($toml, "version = `"$Version`"", 1)
 [IO.File]::WriteAllText($tomlPath, $toml)   # UTF-8 without BOM
 
+# 1b. Website fallbacks (the page reads the latest release from GitHub; these show if it cannot)
+$sitePath = (Resolve-Path docs/index.html).Path
+$site = [IO.File]::ReadAllText($sitePath)
+$site = ([regex]'(id="ver">)v[0-9.]+(<)').Replace($site, "`${1}v$Version`${2}", 1)
+$site = ([regex]'(id="updv">DMonitor )[0-9.]+(<)').Replace($site, "`${1}$Version`${2}", 1)
+[IO.File]::WriteAllText($sitePath, $site)
+
 # 2. Local check build (close any DMonitor started from target\release first, or the exe is locked)
 cargo build --release
-if ($LASTEXITCODE -ne 0) { git checkout -- Cargo.toml Cargo.lock; throw "Build failed" }
+if ($LASTEXITCODE -ne 0) { git checkout -- Cargo.toml Cargo.lock docs/index.html; throw "Build failed" }
 
 # 3. Commit, tag (notes in the tag message: the release workflow uses them), push
-git add Cargo.toml Cargo.lock
+git add Cargo.toml Cargo.lock docs/index.html
 git commit -m "Release $tag"
 if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
 $msgFile = Join-Path ([IO.Path]::GetTempPath()) "dmonitor-tag-$tag.txt"
