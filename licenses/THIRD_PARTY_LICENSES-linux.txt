@@ -3,7 +3,7 @@ THIRD-PARTY SOFTWARE IN DMONITOR
 
 DMonitor is MIT-licensed (see LICENSE). It is built from the open-source Rust crates below,
 which keep their own licenses. Each license text is followed by the crates it covers.
-  256 crates: MIT License  15 crates: Apache License 2.0  6 crates: ISC License  6 crates: Unicode License v3  4 crates: BSD 3-Clause "New" or "Revised" License  2 crates: zlib License  1 crates: BSD 2-Clause "Simplified" License  1 crates: Community Data License Agreement Permissive 2.0  1 crates: SIL Open Font License 1.1  1 crates: Ubuntu Font Licence v1.0  1 crates: The Unlicense
+  255 crates: MIT License  15 crates: Apache License 2.0  6 crates: ISC License  6 crates: Unicode License v3  4 crates: BSD 3-Clause "New" or "Revised" License  2 crates: zlib License  1 crates: BSD 2-Clause "Simplified" License  1 crates: Community Data License Agreement Permissive 2.0  1 crates: SIL Open Font License 1.1  1 crates: Ubuntu Font Licence v1.0  1 crates: The Unlicense
 
 ======================================================================
 Apache License 2.0
@@ -4615,35 +4615,6 @@ Used by:
 MIT License
 
 Copyright (c) 2025 Bugen Zhao
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-======================================================================
-MIT License
-Used by:
-  dmonitor 0.1.6  https://github.com/tothdavid201/DMonitor
-----------------------------------------------------------------------
-
-MIT License
-
-Copyright (c) 2026 DMonitor contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -6,6 +6,7 @@ description = "DMonitor - modern hardware sensor monitor for Windows, Linux and 
 authors = ["DMonitor contributors"]
 license = "MIT"
 repository = "https://github.com/tothdavid201/DMonitor"
+publish = false
 build = "build.rs"
 
 [dependencies]
