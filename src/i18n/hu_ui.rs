@@ -219,6 +219,7 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Download incomplete ({} of {} bytes)", "Hiányos letöltés ({} / {} bájt)"),
     ("The downloaded file is not a Windows program", "A letöltött fájl nem Windows program"),
     ("Checksum mismatch: the download was corrupted or altered", "Az ellenőrzőösszeg nem egyezik: a letöltés sérült vagy módosult"),
+    ("This release has no published checksum, so it is not installed automatically. Download it from the releases page.", "Ehhez a kiadáshoz nincs közzétett ellenőrzőösszeg, ezért nem települ automatikusan. Töltsd le a kiadások oldaláról."),
     ("Cannot write next to {}: {}", "Nem lehet fájlt írni ide: {} mellé ({})"),
     ("Cannot replace {}: {}", "Nem cserélhető le: {} ({})"),
     ("Cannot install the new version: {}", "Az új verzió nem telepíthető: {}"),

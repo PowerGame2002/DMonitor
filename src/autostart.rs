@@ -183,14 +183,31 @@ mod imp {
             _ => return Err("unknown user".into()),
         };
         let xml = super::task_xml(&exe.display().to_string(), &dir, &user);
-        register(TASK, &xml).map_err(|_| crate::i18n::t("Creating the startup task needs administrator rights: start DMonitor as administrator, or turn off “Always start as administrator”.").into())
+        // The definition goes next to the protected exe: a folder only administrators can change.
+        let folder = exe.parent().ok_or("no folder for the task definition")?;
+        register(TASK, &xml, folder).map_err(|_| crate::i18n::t("Creating the startup task needs administrator rights: start DMonitor as administrator, or turn off “Always start as administrator”.").into())
     }
 
     /// Register a task from its XML definition (schtasks reads it from a UTF-16 file).
-    pub(super) fn register(name: &str, xml: &str) -> Result<(), String> {
-        let path = std::env::temp_dir().join(format!("dmonitor-autostart-{}.xml", std::process::id()));
+    ///
+    /// The file is written into `folder`, which must be one only administrators can change
+    /// (the Program Files folder of the protected exe). The elevated schtasks registers whatever
+    /// the file holds when it reads it, so a file in %TEMP% (writable by every program the user
+    /// runs) could be swapped in between and register a task that runs another command as
+    /// administrator at every sign-in.
+    pub(super) fn register(name: &str, xml: &str, folder: &std::path::Path) -> Result<(), String> {
+        use std::io::Write;
+        let path = folder.join(format!("dmonitor-autostart-{}.xml", std::process::id()));
         let bytes: Vec<u8> = std::iter::once(0xFEFFu16).chain(xml.encode_utf16()).flat_map(|c| c.to_le_bytes()).collect();
-        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&path);
+        // create_new: never write through a file (or link) that is already there.
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
+        let written = file.write_all(&bytes);
+        drop(file);
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&path);
+            return Err(e.to_string());
+        }
         let out = schtasks(&["/Create", "/TN", name, "/XML", &path.display().to_string(), "/F"]);
         let _ = std::fs::remove_file(&path);
         let o = out.map_err(|e| e.to_string())?;

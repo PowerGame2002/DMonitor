@@ -205,11 +205,10 @@ fn download_and_swap(me: &Updater, rel: &Release) -> Result<(), String> {
     if rel.asset_size > 0 && data.len() as u64 != rel.asset_size {
         return Err(tr!("Download incomplete ({} of {} bytes)", data.len(), rel.asset_size));
     }
-    if let Some(want) = &rel.sha256 {
-        let got = sha256_hex(&data)?;
-        if &got != want {
-            return Err(crate::i18n::t("Checksum mismatch: the download was corrupted or altered").into());
-        }
+    // No published digest, no install: the check must not be skipped silently.
+    let want = rel.sha256.as_deref().ok_or(crate::i18n::t("This release has no published checksum, so it is not installed automatically. Download it from the releases page."))?;
+    if sha256_hex(&data)? != want {
+        return Err(crate::i18n::t("Checksum mismatch: the download was corrupted or altered").into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     install_payload(&exe, &data)
@@ -333,7 +332,7 @@ pub fn install_cli(force: bool) -> Result<String, String> {
     }
     let me = Updater::new(None);
     download_and_swap(&me, &rel)?;
-    Ok(format!("Installed {} (was {}){}", rel.version, CURRENT, if rel.sha256.is_some() { ", SHA-256 verified" } else { "" }))
+    Ok(format!("Installed {} (was {}), SHA-256 verified", rel.version, CURRENT))
 }
 
 /// Start the freshly installed exe; it waits for this process to exit first.
