@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod i18n;
+mod licenses;
 mod app;
 mod autostart;
 mod config;
@@ -134,6 +135,11 @@ fn main() -> eframe::Result {
             Ok(m) => println!("{}", m),
             Err(e) => println!("Update failed: {}", e),
         }
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--licenses") {
+        // write_all instead of println!, so a closed pipe (`| head`) is not a panic.
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), (licenses::full() + "\n").as_bytes());
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--export-logo") {

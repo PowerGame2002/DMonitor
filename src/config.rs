@@ -317,6 +317,10 @@ pub struct Config {
     pub tray_keep: bool,
     /// When started at sign-in: minimized, or hidden in the tray with `tray_keep`.
     pub start_minimized: bool,
+    /// The one-time "your data stays on this computer" note was shown.
+    pub privacy_seen: bool,
+    /// Overview cards (CPU, GPU, memory, drive, battery) above the table.
+    pub show_overview: bool,
 }
 
 impl Default for Config {
@@ -352,6 +356,8 @@ impl Default for Config {
             tray_fill: true,
             tray_keep: false,
             start_minimized: true,
+            privacy_seen: false,
+            show_overview: true,
         }
     }
 }

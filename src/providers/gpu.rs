@@ -209,19 +209,14 @@ impl Provider for GpuProvider {
             };
             if let Some(eng) = engines.get(&a.luid) {
                 let mut by_type: Vec<(&'static str, f64)> = Vec::new();
-                let mut overall: f64 = 0.0;
                 for (ty, v) in eng.values() {
                     let v = v.min(100.0);
-                    overall = overall.max(v);
                     if let Some(label) = engine_label(ty) {
                         match by_type.iter_mut().find(|(l, _)| *l == label) {
                             Some(e) => e.1 = e.1.max(v),
                             None => by_type.push((label, v)),
                         }
                     }
-                }
-                if !nv_util {
-                    hw.add(SensorKind::Utilization, "gpu", "GPU", Unit::Percent, Some(overall));
                 }
                 if !nv_mem && a.dedicated_total > 256 * 1048576 {
                     if let Some(&d) = dedicated.get(&a.luid) {
@@ -246,6 +241,7 @@ impl Provider for GpuProvider {
             if let Some(&s) = shared.get(&a.luid) {
                 hw.add(SensorKind::Utilization, "shared", "Shared Memory", Unit::MegaByte, Some(s / 1048576.0));
             }
+            super::add_gpu_total(&mut hw);
             out.push(hw);
         }
     }

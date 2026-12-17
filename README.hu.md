@@ -27,6 +27,7 @@
 | | |
 |---|---|
 | **Fa nézet** | Eszköz → szenzortípus → szenzor (→ al-szenzor, pl. magonkénti órajel), Érték / Min / Max / Átlag / Előzmény oszlopokkal |
+| **Összegző kártyák** | A táblázat fölött: CPU, a GPU-k, a memória, a rendszermeghajtó és az akku egy pillantásra, a legmagasabb hőfok színes csempén (mint a tálcán), mellette a terhelés, órajel és fogyasztás, alatta kis grafikon. Kártyára kattintva nagy grafikon nyílik. **Ki-be kapcsolhatók** a *Kibontás* / *Összecsukás* melletti négyzetes gombbal (vagy a Beállítások → Megjelenítés részben); első induláskor be vannak kapcsolva. |
 | **Rugalmas oszlopok** | Oszlopcím húzása: **átrendezés**. Oszlopszél húzása: **szélesség**, dupla katt a szélen: **automatikus illesztés**. A fejlécen jobb klikk: oszlopok be/ki, sorrend, visszaállítás. Széles ablakban az oszlopok **arányosan széthúzódnak** (az előzménygrafikon a legjobban), a beállított szélességek a minimumok. |
 | **Húzd és ejtsd** | **Eszköz** fejlécének húzása: eszközök sorrendje. **Típuscsoport** (pl. Clocks) húzása: a típusok sorrendje minden eszközben. **Kedvencek** húzása: kedvencek sorrendje. Eszközre jobb klikk: Fel / Le / sorrend visszaállítása. |
 | **Sablonok** | Mentett nézetek: látható típusok, eszközök, sorrend, kinyitott csoportok, elrejtett szenzorok, oszlopelrendezés (sorrend + szélesség). Egy kattintás vagy `Ctrl+1…9`. Beépített: *All sensors, Temperatures, Thermals & Fans, Performance, GPU, Storage, Battery*. Módosítás után `•` jelzés, Mentés / Visszaállítás gomb. Indítási sablon beállítható. |
@@ -36,6 +37,7 @@
 | **Kedvencek** ★ | Bármely szenzor kitűzhető (dupla katt / jobb klikk), a lista tetején jelenik meg. |
 | **Tálca / menüsor** | Szenzorválasztás a Beállítások → *Tálca* részben (vagy bármely hőmérséklet-, terhelés- vagy teljesítményszenzorra jobb klikk → **Megjelenítés a tálcán**), akár többre is. Mindegyik egy kis csempe lesz az értékével, és a csempe színe a hőfokot követi: hidegen cián, aztán zöld, a *Meleg ettől* értéktől sárga, a *Forró ettől* értéktől piros (a terhelés 0 és 100 % között). Windowson és Linuxon szenzoronként egy ikon, a macOS menüsorában a csempék egymás mellett. Lekicsinyített ablaknál is frissülnek. A **Fusson tovább a tálcán** opcióval a bezárás és a kis méretre váltás a tálcára rejti az ablakot (ha nincs kiválasztott szenzor, a DMonitor ikonja áll ott). A csempére kattintva megnyílik a DMonitor, jobb klikkel eltávolítható, vagy kiléphetsz. A Beállítások → *Tálca* élő előnézettel listázza őket. A Windows az új ikonokat először az óra melletti **^** nyíl alá teszi: húzd őket a tálcára (vagy használd a *Tálcabeállítások…* gombot), és a Windows ott tartja őket. |
 | **Indítás bejelentkezéskor** | Beállítások → *Indítás*: **A DMonitor induljon el bejelentkezéskor** és **Indítás kis méretben** (bekapcsolt *Fusson tovább a tálcán* mellett rejtve, a tálcán indul). Windowson, amíg a DMonitor rendszergazdaként fut (ez az alapbeállítás), ez egy *DMonitor* nevű feladat a Feladatütemezőben, amely UAC-kérdés nélkül, rendszergazdaként indítja, akkuról is; különben egy bejegyzés az indítási alkalmazások között. macOS: LaunchAgent (előbb tedd a `DMonitor.app`-ot az Alkalmazások mappába). Linux: bejegyzés a `~/.config/autostart` mappában. |
+| **Adatvédelem** | A Beállítások → *Adatvédelem* röviden leírja: minden ezen a gépen marad, semmit nem gyűjt és nem küld el (nincs telemetria, nincs fiók). Az egyetlen automatikus kapcsolat a frissítéskeresés a GitHubra, ez kikapcsolható. Lásd: [Kódaláírás és adatvédelem](#kódaláírás-és-adatvédelem). |
 | **Részletes grafikon** | Szenzorra kattintva alul nagy grafikon (utolsó 15 perc), hover-értékkel és Most/Min/Max/Átlag értékekkel. |
 | **Keresés** | `Ctrl+F`: szűrés eszköz-, típus- vagy szenzornévre. |
 | **CSV naplózás** | `F5`: minden szenzor CSV-be (`Dokumentumok/DMonitor/Logs`), Excel-barát. |
@@ -52,13 +54,13 @@
 | **Hőmérsékletek** | CPU magonként (PawnIO), package, ACPI / ASUS EC, GPU, NVMe, akku | Minden hwmon chip: CPU magonként (coretemp / k10temp), GPU (amdgpu / NVML / nouveau), NVMe / SATA (drivetemp), Wi-Fi, ACPI, super-I/O, laptop EC | SMC (Intel) vagy IOHID szenzorok (Apple silicon): CPU / SoC lapkák, GPU, SSD, akku |
 | **Ventilátorok, feszültségek** | ASUS EC ventilátorok, NVIDIA GPU feszültség | A kernel által látott összes hwmon ventilátor / feszültség / áram | Ventilátorok (SMC) |
 | **Fogyasztás** | CPU package / magok / GT / DRAM (RAPL), NVIDIA GPU | CPU package / magok / DRAM (RAPL, **root**), PL1 / PL2, AMD és NVIDIA GPU | A gép teljes fogyasztása (SMC, ha a Mac közli) |
-| **Órajelek, terhelés** | Magonként és szálanként, GPU motorok | Magonként és szálanként, AMD / Intel / NVIDIA GPU | Szálankénti terhelés, GPU terhelés (a CPU névleges órajele a buboréksúgójában) |
+| **Órajelek, terhelés** | Magonként és szálanként, GPU motorok és **GPU Total** (a legterheltebb motor, mint a Feladatkezelőben) | Magonként és szálanként, AMD / Intel / NVIDIA GPU | Szálankénti terhelés, GPU terhelés (a CPU névleges órajele a buboréksúgójában) |
 | **Tárolók** | NVMe állapot (SMART), aktivitás, sebesség, IOPS, késleltetés, foglaltság | Aktivitás, sebesség, IOPS, késleltetés, foglaltság csatolási pontonként; NVMe állapot (**root**) | Kötetenként foglaltság és olvasási / írási sebesség |
 | **Crash Watch** | Eseménynapló: kékhalál, leállás, programösszeomlás, GPU reset, WHEA | systemd journal: kernelpánik (pstore), váratlan leállás, core dump, GPU lefagyás / Xid, MCE, OOM killer, I/O hibák | Pánik- és összeomlás-jelentések, a kernel „előző leállás oka” bejegyzése |
 | **Tálca** | Értesítési terület, szenzoronként egy csempe | Rendszertálca (StatusNotifierItem: KDE és a legtöbb asztal; GNOME alatt az AppIndicator bővítménnyel), szenzoronként egy csempe | Menüsor, a csempék egymás mellett egy elemben |
 | **Önfrissítés** | Kicseréli az exét | Kicseréli a programfájlt (ha a felhasználód írhatja) | Kicseréli a `DMonitor.app`-ot |
 
-**Windows:** letöltés után indítsd el, telepíteni nem kell (hordozható módban a beállítások az exe mellett vannak, egyébként a `%APPDATA%\DMonitor` mappában). A [SignPath Foundation](https://signpath.org/) általi kódaláírás beállítása folyamatban van; az első aláírt kiadásig a Windows SmartScreen figyelmeztetést mutat a letöltött exére („Ismeretlen közzétevő”): kattints a **További információ → Futtatás mindenképp** gombra. Az aláírt kiadásoknál a közzétevő **SignPath Foundation**. Részletek: [Kódaláírás és adatvédelem](#kódaláírás-és-adatvédelem).
+**Windows:** letöltés után indítsd el, telepíteni nem kell (hordozható módban a beállítások az exe mellett vannak, egyébként a `%APPDATA%\DMonitor` mappában). A kiadások egyelőre nincsenek kódaláírva, ezért a Windows SmartScreen figyelmeztetést mutat a letöltött exére („Ismeretlen közzétevő”): kattints a **További információ → Futtatás mindenképp** gombra. Minden kiadás mellett ott a fájlok SHA-256 ellenőrzőösszege, a beépített frissítő ezt ellenőrzi. Részletek: [Kódaláírás és adatvédelem](#kódaláírás-és-adatvédelem).
 
 **Linux:** kicsomagolás után `./dmonitor` (X11 vagy Wayland, OpenGL). Nem kell hozzá driver és root sem; root jog csak a CPU package fogyasztását (a RAPL energiaszámlálók a Linux 5.10 óta csak rootként olvashatók) és az NVMe állapotot adja hozzá: egyszeri listához `sudo ./dmonitor --dump`. A Crash Watch a rendszernaplót (journal) olvassa: a legtöbb disztribúción a felhasználód eléri (`systemd-journal`, `adm` vagy `wheel` csoport), és az előző indítás végét csak tartós (persistent) journal mutatja. Az archívumban lévő `README.txt` leírja, hogyan kerül a DMonitor az alkalmazásmenübe.
 
@@ -125,7 +127,7 @@ A DMonitor indításkor (és futás közben naponta egyszer) megnézi a GitHubon
 .\scripts\release.ps1 0.2.0 -Notes "- Új: ...`n- Javítás: ..."
 ```
 
-A tag elindítja a kiadási workflow-t (`.github/workflows/release.yml`) a GitHub Actionsben: a GitHub saját Windows-gépén lefordítja és teszteli a `DMonitor.exe`-t, aláíratja a SignPath-szal (minden aláírási kérést kézzel kell jóváhagyni), lefordítja és próbafuttatja a Linux- és macOS-csomagokat (`.github/workflows/build-unix.yml`), végül egyszerre mindhárom fájllal létrehozza a GitHub kiadást. Kiadott fájl sosem személyes gépen készül. A futó DMonitorok a következő indításkor (vagy legkésőbb egy napon belül) felajánlják a frissítést. Saját fordításhoz: Linuxon `scripts/package-linux.sh`, Macen `scripts/package-macos.sh`.
+A tag elindítja a kiadási workflow-t (`.github/workflows/release.yml`) a GitHub Actionsben: a GitHub saját Windows-gépén lefordítja és teszteli a `DMonitor.exe`-t, aláírja, amint a kódaláírás elindul (az aláírási lépés megvan, de még nem aktív), lefordítja és próbafuttatja a Linux- és macOS-csomagokat (`.github/workflows/build-unix.yml`), végül egyszerre mindhárom fájllal létrehozza a GitHub kiadást. Kiadott fájl sosem személyes gépen készül. A futó DMonitorok a következő indításkor (vagy legkésőbb egy napon belül) felajánlják a frissítést. Saját fordításhoz: Linuxon `scripts/package-linux.sh`, Macen `scripts/package-macos.sh`.
 
 ### Korlátok
 
@@ -183,10 +185,16 @@ Renderer: eframe/egui **glow (OpenGL)** minden rendszeren. A wgpu-t is kipróbá
 
 ## Kódaláírás és adatvédelem
 
-A Windowsos kiadásokat ingyenesen a SignPath írja alá: *Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).* Csak a GitHub Actions által, a repó tagelt forráskódjából fordított fájlok kapnak aláírást, és minden aláírási kérést a karbantartó hagy jóvá. Részletek (angolul): [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+A kiadások **egyelőre nincsenek kódaláírva**. A SignPath Foundation általi ingyenes aláírás a terv, amint a projekt megfelel a feltételeiknek; addig minden kiadás mellett ott a fájlok SHA-256 ellenőrzőösszege, és a frissítő telepítés előtt ellenőrzi. Ha az aláírás elindul, csak a GitHub Actions által, a repó tagelt forráskódjából fordított fájlok kapnak aláírást, minden kérést a karbantartó hagy jóvá: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) (angolul).
 
 A DMonitor semmilyen telemetriát, szenzoradatot vagy crash-adatot nem küld sehova. Egyetlen automatikus hálózati kérése a frissítéskeresés (indításkor és naponta egyszer egy kérés az `api.github.com` felé, ami csak `DMonitor/<verzió>` néven azonosítja magát), és ez a Beállítások → *Updates* részben kikapcsolható. Letöltés (frissítés, PawnIO driver) csak akkor történik, ha rákattintasz.
 
+## Felelősségkizárás és védjegyek
+
+A DMonitort „ahogy van” adjuk, mindenféle garancia nélkül (lásd az [MIT licencet](LICENSE)). A szenzorértékek a hardvertől és a driverektől jönnek, lehetnek pontatlanok vagy hiányosak; a Crash-figyelő által megadott okok a naplókból levont becslések, nem diagnózis. Az opcionális PawnIO driver telepítése a te döntésed; a DMonitor csak olvas rajta keresztül.
+
+A Windows, macOS, Linux, NVIDIA, Intel, AMD, ASUS és a többi említett terméknév a tulajdonosaik védjegye. A DMonitor független projekt, nem áll kapcsolatban velük, és nem ők ajánlják.
+
 ## Licenc
 
-[MIT](LICENSE). A mellékelt PawnIO `IntelMSR` modul licence LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)); részletek: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). A DMonitor nyílt forrású crate-ekből és betűtípusokból épül, ezek saját licence alatt; a teljes szövegük a [`licenses/`](licenses) mappában, a programban (Beállítások → Névjegy → *Nyílt forrású licencek*, vagy `dmonitor --licenses`) és a Linux- és macOS-csomagokban van. A mellékelt PawnIO `IntelMSR` modul (0.2.12-es kiadás, módosítatlan) licence LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)). Részletek: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

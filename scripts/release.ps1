@@ -25,7 +25,8 @@
   .\scripts\release.ps1 0.2.0 -NotesFile notes.md
 
 .EXAMPLE
-  .\scripts\release.ps1 0.2.0          # release notes generated from the commits
+  .\scripts\release.ps1 0.2.0          # notes from CHANGELOG.md's "Unreleased" section
+                                          # (moved under the new version), else from the commits
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Version,
@@ -43,6 +44,19 @@ if (git tag -l $tag) { throw "Tag $tag already exists." }
 if (-not (git remote)) { throw "No git remote. Push the repository to GitHub first." }
 if ($NotesFile) { $Notes = [IO.File]::ReadAllText((Resolve-Path $NotesFile).Path) }
 
+# 0. Without -Notes / -NotesFile: the "Unreleased" section of CHANGELOG.md becomes the release
+#    notes, and moves under a heading for this version (a fresh "Unreleased" stays on top).
+$logPath = Join-Path (Get-Location) "CHANGELOG.md"
+if (-not $Notes.Trim() -and (Test-Path $logPath)) {
+    $log = [IO.File]::ReadAllText($logPath)
+    $m = [regex]::Match($log, '(?ms)^## Unreleased[ \t]*\r?\n(.*?)(?=^## )')
+    if ($m.Success -and $m.Groups[1].Value.Trim()) {
+        $Notes = $m.Groups[1].Value.Trim()
+        $log = $log.Substring(0, $m.Index) + "## Unreleased`n`n## $Version`n`n" + $Notes + "`n`n" + $log.Substring($m.Index + $m.Length)
+        [IO.File]::WriteAllText($logPath, $log)
+    }
+}
+
 # 1. Version in Cargo.toml (the first `version = ` line is the [package] one)
 $tomlPath = (Resolve-Path Cargo.toml).Path
 $toml = [IO.File]::ReadAllText($tomlPath)
@@ -56,12 +70,15 @@ $site = ([regex]'(id="ver">)v[0-9.]+(<)').Replace($site, "`${1}v$Version`${2}", 
 $site = ([regex]'(id="updv">DMonitor )[0-9.]+(<)').Replace($site, "`${1}$Version`${2}", 1)
 [IO.File]::WriteAllText($sitePath, $site)
 
+# 1c. Third-party licenses (embedded in the program, shipped in the packages), fresh from Cargo.lock
+& (Join-Path $PSScriptRoot 'licenses.ps1')
+
 # 2. Local check build (close any DMonitor started from target\release first, or the exe is locked)
 cargo build --release
-if ($LASTEXITCODE -ne 0) { git checkout -- Cargo.toml Cargo.lock docs/index.html; throw "Build failed" }
+if ($LASTEXITCODE -ne 0) { git checkout -- Cargo.toml Cargo.lock docs/index.html CHANGELOG.md licenses; throw "Build failed" }
 
 # 3. Commit, tag (notes in the tag message: the release workflow uses them), push
-git add Cargo.toml Cargo.lock docs/index.html
+git add Cargo.toml Cargo.lock docs/index.html CHANGELOG.md licenses
 git commit -m "Release $tag"
 if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
 $msgFile = Join-Path ([IO.Path]::GetTempPath()) "dmonitor-tag-$tag.txt"

@@ -21,6 +21,13 @@ pub fn set(on: bool, elevated: bool) -> Result<(), String> {
     imp::set(on, elevated)
 }
 
+/// Windows: a sign-in task made by DMonitor 0.1.5 runs the exe wherever it was (often
+/// Downloads). While running as administrator, move it to the protected copy. Elsewhere a no-op.
+pub fn secure_existing() {
+    #[cfg(windows)]
+    imp::secure_existing();
+}
+
 /// Escape text for XML (task definition, plist).
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 fn xml(s: &str) -> String {
@@ -96,8 +103,79 @@ mod imp {
         }
     }
 
-    fn create_task() -> Result<(), String> {
+    const MARKER: &str = "Copied by DMonitor for starting at sign-in.txt";
+
+    fn program_files() -> std::path::PathBuf {
+        std::env::var_os("ProgramFiles").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Program Files".into())
+    }
+
+    fn inside(path: &std::path::Path, dir: &std::path::Path) -> bool {
+        let (p, d) = (path.display().to_string().to_lowercase(), dir.display().to_string().to_lowercase());
+        p.starts_with(&(d.trim_end_matches('\\').to_string() + "\\"))
+    }
+
+    /// The elevated task starts DMonitor as administrator without asking, so the file it runs
+    /// must be one only administrators can change. Downloads or the Desktop are writable by any
+    /// program the user runs, which could swap the exe and get administrator rights at the next
+    /// sign-in. So the task runs a copy in Program Files (the running exe if it is there already).
+    fn protected_exe() -> Result<std::path::PathBuf, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let pf = program_files();
+        if inside(&exe, &pf) {
+            return Ok(exe);
+        }
+        let dir = pf.join("DMonitor");
+        let target = dir.join("DMonitor.exe");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        match std::fs::copy(&exe, &target) {
+            Ok(_) => {
+                // A copy keeps the download's "from the internet" mark; the protected copy is ours.
+                let _ = std::fs::remove_file(format!("{}:Zone.Identifier", target.display()));
+                let _ = std::fs::write(dir.join(MARKER), "DMonitor copied itself here so that starting at sign-in can run it as administrator safely.\r\nTurning \"Start DMonitor when I sign in\" off removes this folder.\r\n");
+                Ok(target)
+            }
+            // That copy is running right now: keep using it (it updates itself).
+            Err(_) if target.exists() => Ok(target),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Remove the Program Files copy when DMonitor made it and it is not the one running.
+    fn remove_protected_copy() {
+        let dir = program_files().join("DMonitor");
+        if !dir.join(MARKER).exists() {
+            return;
+        }
+        if std::env::current_exe().is_ok_and(|e| inside(&e, &dir)) {
+            return;
+        }
+        let _ = std::fs::remove_file(dir.join("DMonitor.exe"));
+        let _ = std::fs::remove_file(dir.join(MARKER));
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// The command of the existing task, if any.
+    fn task_command() -> Option<String> {
+        let o = schtasks(&["/Query", "/TN", TASK, "/XML"]).ok().filter(|o| o.status.success())?;
+        let x = String::from_utf8_lossy(&o.stdout).to_string();
+        let a = x.find("<Command>")? + "<Command>".len();
+        let b = x[a..].find("</Command>")? + a;
+        Some(x[a..b].replace("&amp;", "&"))
+    }
+
+    pub fn secure_existing() {
+        if !crate::platform::is_elevated() {
+            return;
+        }
+        if let Some(cmd) = task_command() {
+            if !inside(std::path::Path::new(cmd.trim_matches('"')), &program_files()) {
+                let _ = create_task();
+            }
+        }
+    }
+
+    fn create_task() -> Result<(), String> {
+        let exe = protected_exe()?;
         let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
         let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
             (Ok(d), Ok(u)) if !d.is_empty() => format!("{}\\{}", d, u),
@@ -133,15 +211,24 @@ mod imp {
     pub fn set(on: bool, elevated: bool) -> Result<(), String> {
         if !on {
             set_run_value(false)?;
-            return delete_task();
+            delete_task()?;
+            remove_protected_copy();
+            return Ok(());
         }
         if elevated {
             create_task()?;
             set_run_value(false)
         } else {
             set_run_value(true)?;
-            delete_task()
+            delete_task()?;
+            remove_protected_copy();
+            Ok(())
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn path_inside(path: &str, dir: &str) -> bool {
+        inside(std::path::Path::new(path), std::path::Path::new(dir))
     }
 }
 
@@ -330,6 +417,15 @@ mod tests {
         assert!(p.contains("<string>/Applications/DMonitor.app</string>"));
         assert!(p.contains("<key>RunAtLoad</key>\n  <true/>"));
         assert!(p.contains("<string>--autostart</string>"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn program_files_check_is_by_folder() {
+        assert!(imp::path_inside(r"C:\Program Files\DMonitor\DMonitor.exe", r"C:\Program Files"));
+        assert!(imp::path_inside(r"c:\program files\dmonitor\dmonitor.exe", r"C:\Program Files\"));
+        assert!(!imp::path_inside(r"C:\Program Files Evil\DMonitor.exe", r"C:\Program Files"));
+        assert!(!imp::path_inside(r"C:\Users\u\Downloads\DMonitor.exe", r"C:\Program Files"));
     }
 
     #[test]

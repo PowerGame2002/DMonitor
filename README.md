@@ -27,6 +27,7 @@
 | | |
 |---|---|
 | **Tree view** | Device → sensor type → sensor (→ sub-sensor, e.g. per-core clocks), with Value / Min / Max / Average / History columns |
+| **Overview cards** | Above the table: CPU, each GPU, memory, the system drive and the battery at a glance, the hottest temperature on a colored tile (as in the tray), the load, clock and power beside it and a small graph. Click a card for its big graph. **Turn them on or off** with the four-squares button next to *Expand* / *Collapse* (or Settings → Display); they are on at the first start. |
 | **Flexible columns** | Drag a column title to **reorder**, drag its edge to **resize**, double-click the edge to **auto-fit**. Right-click the header: show / hide columns, order, reset. In wide windows the columns **stretch proportionally** (the history graph the most); the widths you set act as minimums. |
 | **Drag & drop** | Drag a **device** header to reorder devices, a **type group** (e.g. Clocks) to reorder types in every device, **favorites** to reorder favorites. Right-click a device: Up / Down / reset order. |
 | **Templates** | Saved views: visible types, devices, order, expanded groups, hidden sensors and the column layout (order + width). One click or `Ctrl+1…9`. Built in: *All sensors, Temperatures, Thermals & Fans, Performance, GPU, Storage, Battery*. A `•` marks a modified template, with Save / Revert buttons. A startup template can be set. |
@@ -36,6 +37,7 @@
 | **Favorites** ★ | Pin any sensor (double-click / right-click); favorites show at the top. |
 | **Tray / menu bar** | Pick sensors in Settings → *Tray* (or right-click any temperature, load or power sensor → **Show in tray**), as many as you like. Each one becomes a small tile with its value, and the tile's color follows the temperature: cyan when cool, then green, yellow from *Warm from*, red from *Hot from* (load from 0 to 100 %). Windows and Linux show one icon per sensor, the macOS menu bar shows the tiles side by side. They keep updating while the window is minimized. With **Keep running in the tray**, closing or minimizing the window hides it in the tray (the DMonitor icon stands there when no sensor is picked). Click a tile to open DMonitor, right-click it to remove it or quit. Settings → *Tray* lists them with a live preview. Windows puts new icons under the **^** arrow next to the clock at first: drag them onto the taskbar (or use the *Taskbar settings…* button) and Windows keeps them there. |
 | **Start at sign-in** | Settings → *Startup*: **Start DMonitor when I sign in**, and **Start minimized** (with *Keep running in the tray* on, it starts hidden in the tray). On Windows, while DMonitor runs as administrator (the default), this is a Task Scheduler task named *DMonitor* that starts it as administrator without a UAC prompt, on battery too; otherwise it is an entry under Startup apps. macOS: a LaunchAgent (move `DMonitor.app` to Applications first). Linux: an entry in `~/.config/autostart`. |
+| **Privacy** | Settings → *Privacy* says it in plain words: everything stays on this computer, nothing is collected or sent (no telemetry, no account). The only automatic connection is the update check to GitHub, which you can turn off. See [Code signing and privacy](#code-signing-and-privacy). |
 | **Detail graph** | Click a sensor for a large graph of the last 15 minutes, with hover values and Now / Min / Max / Avg. |
 | **Search** | `Ctrl+F`: filter by device, type or sensor name. |
 | **CSV logging** | `F5`: every sensor to CSV (`Documents/DMonitor/Logs`), Excel friendly. |
@@ -52,13 +54,13 @@
 | **Temperatures** | CPU per core (PawnIO), package, ACPI / ASUS EC, GPU, NVMe, battery | Every hwmon chip: CPU per core (coretemp / k10temp), GPU (amdgpu / NVML / nouveau), NVMe / SATA (drivetemp), Wi-Fi, ACPI, super-I/O, laptop EC | SMC (Intel) or IOHID sensors (Apple silicon): CPU / SoC dies, GPU, SSD, battery |
 | **Fans, voltages** | ASUS EC fans, NVIDIA GPU voltage | Every hwmon fan / voltage / current the kernel exposes | Fans (SMC) |
 | **Power** | CPU package / cores / GT / DRAM (RAPL), NVIDIA GPU | CPU package / cores / DRAM (RAPL, **root**), PL1 / PL2, AMD and NVIDIA GPU | Total system power (SMC, where the Mac reports it) |
-| **Clocks, loads** | Per core and per thread, GPU engines | Per core and per thread, AMD / Intel / NVIDIA GPU | Per thread load, GPU load (the CPU's rated clock is in its tooltip) |
+| **Clocks, loads** | Per core and per thread, GPU engines and **GPU Total** (the busiest engine, as in Task Manager) | Per core and per thread, AMD / Intel / NVIDIA GPU | Per thread load, GPU load (the CPU's rated clock is in its tooltip) |
 | **Storage** | NVMe health (SMART), activity, rates, IOPS, latency, space | Activity, rates, IOPS, latency, space per mount; NVMe health (**root**) | Space and read / write rates per volume |
 | **Crash Watch** | Event Log: blue screens, shutdowns, app crashes, GPU resets, WHEA | systemd journal: kernel panics (pstore), unexpected shutdowns, core dumps, GPU hangs / Xid, MCE, OOM killer, I/O errors | Panic and crash reports, the kernel's "previous shutdown cause" |
 | **Tray** | Notification area, one tile per sensor | System tray (StatusNotifierItem: KDE and most desktops; GNOME with the AppIndicator extension), one tile per sensor | Menu bar, the tiles side by side in one item |
 | **Self-update** | Swaps the exe | Replaces the binary (when its file is writable by you) | Swaps `DMonitor.app` |
 
-**Windows:** download and run, nothing to install (settings live next to the exe in portable mode, or in `%APPDATA%\DMonitor`). Code signing through [SignPath Foundation](https://signpath.org/) is being set up; until the first signed release, Windows shows a SmartScreen warning ("Unknown publisher") for the downloaded exe: click **More info → Run anyway**. Signed releases show **SignPath Foundation** as the publisher. See [Code signing and privacy](#code-signing-and-privacy).
+**Windows:** download and run, nothing to install (settings live next to the exe in portable mode, or in `%APPDATA%\DMonitor`). Releases are not code-signed yet, so Windows shows a SmartScreen warning ("Unknown publisher") for the downloaded exe: click **More info → Run anyway**. Every release lists the SHA-256 of its files, and the built-in updater checks it. See [Code signing and privacy](#code-signing-and-privacy).
 
 **Linux:** unpack and run `./dmonitor` (X11 or Wayland, OpenGL). No driver and no root needed; root only adds CPU package power (the RAPL energy counters are root-only since Linux 5.10) and NVMe health: `sudo ./dmonitor --dump` shows them once. Crash Watch reads the system journal: on most distributions your user can (groups `systemd-journal`, `adm` or `wheel`), and only a persistent journal shows how the previous boot ended. `README.txt` in the archive shows how to add DMonitor to the app menu.
 
@@ -125,7 +127,7 @@ At start (and once a day while running) DMonitor looks for the latest release on
 .\scripts\release.ps1 0.2.0 -Notes "- New: ...`n- Fixed: ..."
 ```
 
-The tag starts the release workflow (`.github/workflows/release.yml`) on GitHub Actions: it builds and tests `DMonitor.exe` on a GitHub-hosted Windows runner, has it signed by SignPath (each signing request is approved by hand), builds and smoke-tests the Linux and macOS packages (`.github/workflows/build-unix.yml`), then creates the GitHub release with all three files at once. Release files are never built on a personal computer. Running copies of DMonitor offer the update at their next start (or within a day). To build the packages yourself: `scripts/package-linux.sh` on Linux, `scripts/package-macos.sh` on a Mac.
+The tag starts the release workflow (`.github/workflows/release.yml`) on GitHub Actions: it builds and tests `DMonitor.exe` on a GitHub-hosted Windows runner, signs it once code signing is set up (the signing step is in place but not active), builds and smoke-tests the Linux and macOS packages (`.github/workflows/build-unix.yml`), then creates the GitHub release with all three files at once. Release files are never built on a personal computer. Running copies of DMonitor offer the update at their next start (or within a day). To build the packages yourself: `scripts/package-linux.sh` on Linux, `scripts/package-macos.sh` on a Mac.
 
 ### Limitations
 
@@ -183,10 +185,16 @@ Renderer: eframe/egui **glow (OpenGL)** on every OS. wgpu was tried too, but wit
 
 ## Code signing and privacy
 
-Windows releases are signed for free by SignPath: *Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).* Only files built by GitHub Actions from this repository's tagged source are signed, and every signing request is approved by the maintainer. Details: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+Releases are **not code-signed yet**. Free signing through SignPath Foundation is planned once the project qualifies for it; until then every release lists the SHA-256 of its files and the updater checks it before installing. When signing starts, only files built by GitHub Actions from this repository's tagged source will be signed, each request approved by the maintainer: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 DMonitor sends no telemetry, sensor data or crash data anywhere. Its only automatic network request is the update check (one request to `api.github.com` at start and once a day, identifying itself only as `DMonitor/<version>`), which Settings → *Updates* turns off. Downloads (an update, the PawnIO driver) happen only when you click them.
 
+## Disclaimer and trademarks
+
+DMonitor is provided as is, without warranty of any kind (see the [MIT license](LICENSE)). Sensor readings come from the hardware and its drivers and can be inaccurate or missing; Crash Watch's causes are educated guesses from the logs, not a diagnosis. Installing the optional PawnIO driver is your choice; DMonitor only reads through it.
+
+Windows, macOS, Linux, NVIDIA, Intel, AMD, ASUS and the other product names mentioned are trademarks of their owners. DMonitor is an independent project and is not affiliated with or endorsed by them.
+
 ## License
 
-[MIT](LICENSE). The bundled PawnIO `IntelMSR` module is LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). DMonitor is built from open-source crates and fonts under their own licenses; their full texts are in [`licenses/`](licenses), in the program (Settings → About → *Open-source licenses*, or `dmonitor --licenses`) and in the Linux and macOS packages. The bundled PawnIO `IntelMSR` module (release 0.2.12, unmodified) is LGPL-2.1 ([`assets/pawnio/COPYING`](assets/pawnio/COPYING)). Details: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

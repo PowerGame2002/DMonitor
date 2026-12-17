@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds DMonitor-linux-<arch>.tar.gz from target/release/dmonitor (run after cargo build --release).
-# Contents: dmonitor, dmonitor.png, dmonitor.desktop, README.txt (and LICENSE when present).
+# Contents: dmonitor, dmonitor.png, dmonitor.desktop, README.txt, LICENSE and
+# THIRD_PARTY_LICENSES.txt (the licenses of everything built into the binary).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 arch="$(uname -m)"
@@ -39,5 +40,6 @@ Root is never required. CPU package power (RAPL) and NVMe health need root, e.g.
   sudo ./dmonitor --dump
 README
 [ -f LICENSE ] && cp LICENSE "$out/"
+cp licenses/THIRD_PARTY_LICENSES-linux.txt "$out/THIRD_PARTY_LICENSES.txt"
 tar -C dist -czf "dist/${name}.tar.gz" "$name"
 echo "dist/${name}.tar.gz"

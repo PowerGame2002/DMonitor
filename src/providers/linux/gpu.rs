@@ -105,6 +105,7 @@ impl Provider for GpuProvider {
             if let (Some(i), Some(nvml)) = (c.nvml_index, self.nvml.as_ref()) {
                 if let Ok(d) = nvml.device_by_index(i) {
                     super::super::nvgpu::add_sensors(&mut hw, &d, &Default::default());
+                    super::super::add_gpu_total(&mut hw);
                 }
             } else if c.vendor == 0x1002 {
                 // amdgpu

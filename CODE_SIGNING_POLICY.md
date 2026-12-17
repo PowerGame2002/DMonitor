@@ -1,10 +1,10 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+**Status: DMonitor releases are not code-signed yet.** Free signing through [SignPath Foundation](https://signpath.org/) is planned once the project qualifies for it. Until then every release lists the SHA-256 of its files, and DMonitor's updater checks it before installing.
 
-The Windows program of DMonitor (`DMonitor.exe`) is signed with this certificate. Windows shows **SignPath Foundation** as its publisher.
+The rest of this page is the policy that applies once signing starts. The release workflow already contains the signing step; it stays inactive until then. When it is active, the download page carries SignPath's attribution and Windows shows **SignPath Foundation** as the publisher.
 
-## What gets signed
+## What will be signed
 
 - Only the `DMonitor.exe` attached to a [GitHub release](https://github.com/tothdavid201/DMonitor/releases) of this repository.
 - It is built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) on a GitHub-hosted runner, from the source of the release tag in this repository. Nothing built on a personal computer is signed.
@@ -19,7 +19,7 @@ DMonitor has one maintainer, who holds every role:
 - Committers and reviewers: [tothdavid201](https://github.com/tothdavid201)
 - Approvers: [tothdavid201](https://github.com/tothdavid201)
 
-Every signing request is approved by hand in SignPath before the file is signed. Multi-factor authentication is required for the GitHub and SignPath accounts.
+Once signing is active, every signing request is approved by hand in SignPath before the file is signed. Multi-factor authentication is required for the GitHub and SignPath accounts.
 
 ## Privacy policy
 
@@ -28,6 +28,8 @@ DMonitor does not collect, store elsewhere or send any personal data, sensor rea
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, with one exception that you can turn off:
 
 - **Update check.** On by default; turn it off in Settings → Updates → "Check for updates automatically". DMonitor sends one HTTPS request to `api.github.com` at start and once a day, asking for the latest release of this repository. The only thing it identifies itself with is the header `User-Agent: DMonitor/<version>`. No account, ID or information about your PC is sent. GitHub receives the request like any web visit (including your IP address), under the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+
+**This website** (tothdavid201.github.io/DMonitor) is hosted on GitHub Pages and uses no cookies, analytics or third-party scripts; its fonts are served from the site itself. To show the latest version, your browser asks `api.github.com` for the latest release. GitHub receives these requests as the host (including your IP address), under the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
 
 Network access that happens only when you ask for it:
 

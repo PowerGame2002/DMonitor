@@ -296,11 +296,31 @@ pub const PAIRS: &[(&str, &str)] = &[
     // Startup
     ("Startup", "Indítás"),
     ("Start DMonitor when I sign in", "A DMonitor induljon el bejelentkezéskor"),
-    ("Starts as administrator without a UAC prompt (a task named DMonitor in Task Scheduler).", "Rendszergazdaként indul, UAC-kérdés nélkül (DMonitor nevű feladat a Feladatütemezőben)."),
+    ("Starts as administrator without a UAC prompt: a task named DMonitor in Task Scheduler runs a copy in Program Files, which only administrators can change.", "Rendszergazdaként indul, UAC-kérdés nélkül: a Feladatütemező DMonitor nevű feladata egy Program Files-beli másolatot indít, amit csak rendszergazda módosíthat."),
     ("Listed under Startup apps in Windows Settings.", "A Windows Beállítások indítási alkalmazásai között jelenik meg."),
     ("Start minimized", "Indítás kis méretben"),
     ("Only when started at sign-in. With “Keep running in the tray” on, DMonitor starts hidden in the tray.", "Csak bejelentkezéskori indításnál. Bekapcsolt „Fusson tovább a tálcán” mellett rejtve, a tálcán indul."),
     ("Removing the startup task needs administrator rights.", "Az indítási feladat törléséhez rendszergazdai jog kell."),
     ("Creating the startup task needs administrator rights: start DMonitor as administrator, or turn off “Always start as administrator”.", "Az indítási feladat létrehozásához rendszergazdai jog kell: indítsd a DMonitort rendszergazdaként, vagy kapcsold ki az „Indítás mindig rendszergazdaként” opciót."),
     ("Move DMonitor.app to the Applications folder first, then turn this on again.", "Előbb tedd a DMonitor.app-ot az Alkalmazások mappába, aztán kapcsold be újra."),
+    // Privacy
+    ("Your data stays on this computer: DMonitor collects and sends nothing. Details: Settings → Privacy.", "Az adataid ezen a gépen maradnak: a DMonitor semmit nem gyűjt és nem küld el. Részletek: Beállítások → Adatvédelem."),
+    ("Privacy", "Adatvédelem"),
+    ("Everything stays on this computer: sensor readings, Crash Watch reports, snapshots, logs and settings.", "Minden ezen a gépen marad: a szenzoradatok, a Crash-figyelő jelentései, a képek, a naplók és a beállítások."),
+    ("Nothing is collected or sent: no telemetry, no account, no ads.", "Semmit nem gyűjt és nem küld el: nincs telemetria, nincs fiók, nincs reklám."),
+    ("The only automatic connection is the update check: one request to GitHub at start and once a day, with no information about your PC. You can turn it off under Updates.", "Az egyetlen automatikus kapcsolat a frissítéskeresés: induláskor és naponta egyszer egy kérés a GitHubra, a gépedről semmilyen adat nélkül. A Frissítések részben kikapcsolható."),
+    ("Only when you ask: installing an update, installing the PawnIO driver, opening links.", "Csak ha kéred: frissítés telepítése, a PawnIO driver telepítése, linkek megnyitása."),
+    ("Privacy policy", "Adatvédelmi irányelvek"),
+    // Overview cards
+    ("Show overview cards above the table", "Összegző kártyák a táblázat fölött"),
+    ("Drive", "Meghajtó"),
+    ("Click for the graph", "Kattints a grafikonért"),
+    ("{} GB used", "{} GB foglalt"),
+    ("{} left", "{} van hátra"),
+    ("Full in {}", "{} múlva tele"),
+    ("Overview cards: ON", "Összegző kártyák: BE"),
+    ("Overview cards: OFF", "Összegző kártyák: KI"),
+    // Licenses
+    ("Free software under the MIT license, provided as is, without warranty: readings can be inaccurate. Product names are trademarks of their owners; DMonitor is not affiliated with them.", "Szabad szoftver MIT licenccel, „ahogy van”, garancia nélkül: a mért értékek pontatlanok lehetnek. A terméknevek a tulajdonosaik védjegyei; a DMonitor nem áll kapcsolatban velük."),
+    ("Open-source licenses", "Nyílt forrású licencek"),
 ];

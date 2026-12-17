@@ -121,3 +121,74 @@ pub fn merge(list: Vec<Hardware>) -> Vec<Hardware> {
     out.sort_by_key(|h| h.kind); // stable: keeps provider order within a category
     out
 }
+
+/// "GPU Total": the busiest engine, which is how Task Manager reports a GPU's load, put first.
+/// The "GPU" row alone can stay low while another engine works (on NVIDIA it is the graphics
+/// core only, so video encoding or a copy-heavy load hardly moves it).
+/// Added when there is more than one engine load, or no "GPU" row at all.
+#[cfg(any(windows, target_os = "linux", test))]
+pub fn add_gpu_total(hw: &mut Hardware) {
+    use crate::model::{SensorKind, Unit};
+    let Some(g) = hw.groups.iter().find(|g| g.kind == SensorKind::Utilization) else { return };
+    let key = |id: &str| id.rsplit('/').next().unwrap_or("").to_string();
+    let mut has_core = false;
+    let mut loads = Vec::new();
+    for s in g.sensors.iter().filter(|s| s.unit == Unit::Percent) {
+        let k = key(&s.id);
+        has_core |= k == "gpu";
+        if k == "gpu" || k == "video" || k.starts_with("eng_") {
+            loads.extend(s.value);
+        }
+    }
+    if loads.is_empty() || (loads.len() < 2 && has_core) {
+        return;
+    }
+    let total = loads.iter().copied().fold(0.0, f64::max).clamp(0.0, 100.0);
+    hw.add(SensorKind::Utilization, "total", "GPU Total", Unit::Percent, Some(total));
+    if let Some(g) = hw.groups.iter_mut().find(|g| g.kind == SensorKind::Utilization) {
+        if let Some(i) = g.sensors.iter().position(|s| s.id.ends_with("/Utilization/total")) {
+            let s = g.sensors.remove(i);
+            g.sensors.insert(0, s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{HardwareKind, SensorKind, Unit};
+
+    fn gpu(loads: &[(&str, f64)]) -> Hardware {
+        let mut hw = Hardware::new("gpu/x", "Test GPU", HardwareKind::Gpu);
+        for (k, v) in loads {
+            hw.add(SensorKind::Utilization, k, *k, Unit::Percent, Some(*v));
+        }
+        hw.add(SensorKind::Utilization, "dedicated", "Dedicated Memory", Unit::MegaByte, Some(900.0));
+        hw
+    }
+
+    fn first(hw: &Hardware) -> (String, Option<f64>) {
+        let s = &hw.groups.iter().find(|g| g.kind == SensorKind::Utilization).unwrap().sensors[0];
+        (s.name.clone(), s.value)
+    }
+
+    #[test]
+    fn gpu_total_is_the_busiest_engine_and_comes_first() {
+        // NVIDIA: core 20 %, video encoder 95 %, copy 30 % (memory rows do not count).
+        let mut hw = gpu(&[("gpu", 20.0), ("vram", 99.0), ("video", 95.0), ("eng_copy", 30.0)]);
+        add_gpu_total(&mut hw);
+        assert_eq!(first(&hw), ("GPU Total".into(), Some(95.0)));
+    }
+
+    #[test]
+    fn gpu_total_only_when_it_adds_something() {
+        // One load (amdgpu's busy percent, Apple's GPU load): that already is the total.
+        let mut hw = gpu(&[("gpu", 40.0), ("vram", 10.0)]);
+        add_gpu_total(&mut hw);
+        assert_eq!(first(&hw).0, "gpu");
+        // Engines only (Intel / AMD on Windows): the total is the headline, even for one engine.
+        let mut hw = gpu(&[("eng_3d", 12.0)]);
+        add_gpu_total(&mut hw);
+        assert_eq!(first(&hw), ("GPU Total".into(), Some(12.0)));
+    }
+}

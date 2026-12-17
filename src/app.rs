@@ -336,8 +336,18 @@ impl DMonitorApp {
             frames: 0,
             autostart_on: None,
         };
+        // A sign-in task from 0.1.5 may run the exe from a folder anyone can write to.
+        std::thread::spawn(crate::autostart::secure_existing);
         if let Some(from) = UPDATED_FROM.get() {
             app.toast(tr!("Updated to DMonitor {} (from {})", crate::update::CURRENT, from), None, false);
+        } else if !app.cfg.privacy_seen {
+            // Once: say up front that nothing leaves the PC (details in Settings → Privacy).
+            app.toast(t("Your data stays on this computer: DMonitor collects and sends nothing. Details: Settings → Privacy."), None, false);
+            if let Some(toast) = app.toast.as_mut() {
+                toast.until = Instant::now() + Duration::from_secs(12);
+            }
+            app.cfg.privacy_seen = true;
+            app.mark_dirty();
         }
         app
     }
@@ -447,6 +457,131 @@ impl DMonitorApp {
             }
         }
         rows
+    }
+
+    /// The devices worth a glance, one card each: hottest temperature on a colored tile (or
+    /// the load where a device has no temperature), the device summary beside it, a graph
+    /// below. Click a card for the big graph of its main value.
+    fn overview(&mut self, ui: &mut Ui) {
+        let snap = self.snap.clone();
+        let v = &self.cfg.view;
+        let shown = |h: &&Hardware| !v.hidden_hw.contains(&h.id);
+        let mut picks: Vec<&Hardware> = Vec::new();
+        for kind in [HardwareKind::Cpu, HardwareKind::Gpu, HardwareKind::Memory, HardwareKind::Storage, HardwareKind::Battery] {
+            let of_kind: Vec<&Hardware> = snap.hardware.iter().filter(|h| h.kind == kind).filter(shown).collect();
+            match kind {
+                // The system drive is enough at a glance; the rest are in the table.
+                HardwareKind::Storage => picks.extend(of_kind.into_iter().take(1)),
+                _ => picks.extend(of_kind),
+            }
+        }
+        if picks.is_empty() {
+            return;
+        }
+        let gap = 8.0;
+        let n = picks.len() as f32;
+        // Floor (and a pixel of slack) so rounding never pushes the last card to a new row.
+        let w = (((ui.available_width() - gap * (n - 1.0)) / n).floor() - 1.0).clamp(150.0, 260.0);
+        let h = 88.0;
+        let mut select = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            for hw in &picks {
+                if let Some(id) = self.overview_card(ui, hw, vec2(w, h)) {
+                    select = Some(id);
+                }
+            }
+        });
+        if let Some(id) = select {
+            self.selected = if self.selected.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+        }
+    }
+
+    fn overview_card(&self, ui: &mut Ui, hw: &Hardware, size: egui::Vec2) -> Option<String> {
+        let f = self.cfg.fahrenheit;
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        let p = ui.painter_at(rect);
+        let accent = hw_color(hw.kind);
+        p.rect_filled(rect, 10.0, if resp.hovered() { HOVER } else { SURFACE });
+        p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 12.0), vec2(3.0, rect.height() - 24.0)), 2.0, accent);
+
+        // Main value: the hottest temperature, else the first load.
+        let temps = hw.groups.iter().filter(|g| g.kind == SensorKind::Temperature).flat_map(|g| &g.sensors);
+        let hottest = temps.filter(|s| s.value.is_some()).max_by(|a, b| a.value.partial_cmp(&b.value).unwrap_or(std::cmp::Ordering::Equal));
+        let load = hw.groups.iter().filter(|g| g.kind == SensorKind::Utilization).flat_map(|g| &g.sensors).find(|s| s.unit == Unit::Percent && s.value.is_some());
+        let charge = hw.groups.iter().flat_map(|g| &g.sensors).find(|s| s.id.ends_with("/charge") && s.value.is_some());
+        let main = hottest.or(charge).or(load);
+        let (tile_bg, text) = match main {
+            Some(s) if s.unit == Unit::Celsius => {
+                let v = s.value.unwrap_or(0.0);
+                let bg = if self.cfg.color_values { theme::temp_scale(v, self.cfg.warn_temp, self.cfg.hot_temp) } else { TILE_NEUTRAL };
+                (bg, format!("{:.0}°", s.unit.display_value(v, f)))
+            }
+            Some(s) => {
+                let v = s.value.unwrap_or(0.0);
+                let bg = if self.cfg.color_values && s.kind == SensorKind::Utilization { theme::load_scale(v) } else { TILE_NEUTRAL };
+                (bg, format!("{:.0}%", v))
+            }
+            None => (TILE_MISSING, "–".into()),
+        };
+
+        // Title: what it is, then which one.
+        let short = match hw.kind {
+            HardwareKind::Cpu => "CPU",
+            HardwareKind::Gpu => "GPU",
+            HardwareKind::Memory => "RAM",
+            HardwareKind::Storage => t("Drive"),
+            HardwareKind::Battery => t("Battery"),
+            _ => "",
+        };
+        let x0 = rect.left() + 14.0;
+        p.text(pos2(x0, rect.top() + 10.0), Align2::LEFT_TOP, hw_icon(hw.kind), font(14.0), accent);
+        let title = p.text(pos2(x0 + 20.0, rect.top() + 10.0), Align2::LEFT_TOP, short, font_sb(13.0), TEXT);
+        let name_left = title.right() + 8.0;
+        let room = rect.right() - 10.0 - name_left;
+        if room > 30.0 {
+            let galley = ui.fonts_mut(|fo| {
+                let mut job = egui::text::LayoutJob::simple_singleline(hw.name.clone(), font(10.5), TEXT_FAINT);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+                fo.layout_job(job)
+            });
+            p.galley(pos2(name_left, rect.top() + 12.0), galley, TEXT_FAINT);
+        }
+
+        // Tile with the main value, as in the tray.
+        let tile = Rect::from_min_size(pos2(x0, rect.top() + 32.0), vec2(46.0, 34.0));
+        p.rect_filled(tile, 7.0, tile_bg);
+        p.text(tile.center(), Align2::CENTER_CENTER, &text, font_sb(17.0), theme::ink_on(tile_bg));
+
+        // The rest of the device summary, two items per line.
+        let mut parts: Vec<String> = self.summary(hw).split("  ·  ").map(str::to_string).filter(|s| !s.is_empty() && s.trim_end_matches(|c: char| !c.is_ascii_digit()) != text.trim_end_matches(|c: char| !c.is_ascii_digit())).collect();
+        let find = |key: &str| hw.groups.iter().flat_map(|g| &g.sensors).find(|s| s.id.ends_with(key)).and_then(|s| s.value);
+        let hm = |min: f64| format!("{}:{:02}", (min / 60.0) as u64, (min % 60.0) as u64);
+        match hw.kind {
+            HardwareKind::Memory => parts.extend(find("/Data/used").map(|v| tr!("{} GB used", format!("{:.1}", v)))),
+            HardwareKind::Battery => {
+                parts.extend(find("/remaining").map(|m| tr!("{} left", hm(m))));
+                parts.extend(find("/tofull").map(|m| tr!("Full in {}", hm(m))));
+            }
+            _ => {}
+        }
+        let lines: Vec<String> = parts.chunks(2).take(2).map(|c| c.join("  ·  ")).collect();
+        for (i, line) in lines.iter().enumerate() {
+            p.text(pos2(tile.right() + 10.0, tile.top() + 2.0 + i as f32 * 16.0), Align2::LEFT_TOP, line, font(12.0), if i == 0 { TEXT } else { TEXT_DIM });
+        }
+
+        // Graph of the main value along the bottom.
+        if let Some(s) = main {
+            if s.stats.history.len() > 1 {
+                let g = Rect::from_min_max(pos2(x0, rect.bottom() - 16.0), pos2(rect.right() - 12.0, rect.bottom() - 6.0));
+                sparkline(&p, g, &s.stats.history, if tile_bg == TILE_MISSING { TEXT_DIM } else { tile_bg }, s.unit, f);
+            }
+        }
+        let resp = resp.on_hover_text(format!("{}\n{}", hw.name, t("Click for the graph")));
+        if resp.clicked() {
+            return main.map(|s| s.id.clone());
+        }
+        None
     }
 
     fn summary(&self, hw: &Hardware) -> String {
@@ -1249,6 +1384,12 @@ impl DMonitorApp {
             }
             if icon_button(ui, ph::ARROWS_IN_SIMPLE, t("Collapse all groups  (Ctrl+Shift+E)"), false).clicked() {
                 self.cfg.view.set_all_open(false);
+                self.mark_dirty();
+            }
+            // Overview cards above the table: on by default, one click to hide or show them.
+            let cards = self.cfg.show_overview;
+            if icon_button(ui, ph::SQUARES_FOUR, if cards { t("Overview cards: ON") } else { t("Overview cards: OFF") }, cards).clicked() {
+                self.cfg.show_overview = !cards;
                 self.mark_dirty();
             }
             let hidden = self.cfg.view.hidden_sensors.len() + self.cfg.view.hidden_hw.len();
@@ -2123,6 +2264,9 @@ impl DMonitorApp {
             ui.label(t("Hot from"));
             ui.add(egui::DragValue::new(&mut self.cfg.hot_temp).range(30.0..=130.0).suffix(" °C"));
         });
+        if ui.checkbox(&mut self.cfg.show_overview, t("Show overview cards above the table")).changed() {
+            self.mark_dirty();
+        }
         ui.checkbox(&mut self.cfg.show_summaries, t("Show device summary in device rows"));
         ui.checkbox(&mut self.cfg.compact, t("Compact rows"));
         ui.checkbox(&mut self.cfg.always_on_top, t("Always on top"));
@@ -2223,6 +2367,8 @@ impl DMonitorApp {
 
         self.update_settings(ui);
 
+        self.privacy_ui(ui);
+
         section(ui, t("About"));
         ui.horizontal(|ui| {
             if let Some(t) = &self.logo {
@@ -2233,6 +2379,12 @@ impl DMonitorApp {
                 ui.label(RichText::new(t("Hardware sensors for Windows, macOS and Linux, written in Rust.")).size(12.0).color(TEXT_DIM));
             });
         });
+        ui.add(egui::Label::new(RichText::new(t("Free software under the MIT license, provided as is, without warranty: readings can be inaccurate. Product names are trademarks of their owners; DMonitor is not affiliated with them.")).size(11.0).color(TEXT_FAINT)).wrap());
+        if ui.button(format!("{}  {}", ph::SCROLL, t("Open-source licenses"))).clicked() {
+            if let Err(e) = crate::licenses::open() {
+                self.toast(e.to_string(), None, true);
+            }
+        }
 
         let after = (
             self.cfg.refresh_ms,
@@ -2258,6 +2410,25 @@ impl DMonitorApp {
         }
     }
 
+    /// What DMonitor does with data, in plain words (the full text is the privacy policy).
+    fn privacy_ui(&mut self, ui: &mut Ui) {
+        section(ui, t("Privacy"));
+        for line in [
+            t("Everything stays on this computer: sensor readings, Crash Watch reports, snapshots, logs and settings."),
+            t("Nothing is collected or sent: no telemetry, no account, no ads."),
+            t("The only automatic connection is the update check: one request to GitHub at start and once a day, with no information about your PC. You can turn it off under Updates."),
+            t("Only when you ask: installing an update, installing the PawnIO driver, opening links."),
+        ] {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(ph::CHECK_CIRCLE).color(OK));
+                ui.add(egui::Label::new(RichText::new(line).size(12.5)).wrap());
+            });
+        }
+        if ui.button(format!("{}  {}", ph::ARROW_SQUARE_OUT, t("Privacy policy"))).clicked() {
+            platform::open_path(std::path::Path::new("https://github.com/tothdavid201/DMonitor/blob/main/CODE_SIGNING_POLICY.md#privacy-policy"));
+        }
+    }
+
     fn startup_ui(&mut self, ui: &mut Ui) {
         section(ui, t("Startup"));
         let faint = |ui: &mut Ui, text: &str| {
@@ -2274,7 +2445,7 @@ impl DMonitorApp {
             faint(
                 ui,
                 if self.cfg.run_as_admin {
-                    t("Starts as administrator without a UAC prompt (a task named DMonitor in Task Scheduler).")
+                    t("Starts as administrator without a UAC prompt: a task named DMonitor in Task Scheduler runs a copy in Program Files, which only administrators can change.")
                 } else {
                     t("Listed under Startup apps in Windows Settings.")
                 },
@@ -2629,6 +2800,12 @@ impl eframe::App for DMonitorApp {
             .show_separator_line(true)
             .show(ui, |ui| self.filter_bar(ui));
         egui::Panel::bottom("status").frame(bar(Margin::symmetric(14, 5))).show(ui, |ui| self.status_bar(ui));
+        if self.cfg.show_overview {
+            egui::Panel::top("overview")
+                .frame(Frame::NONE.fill(BG).inner_margin(Margin { left: 14, right: 14, top: 10, bottom: 4 }))
+                .show_separator_line(false)
+                .show(ui, |ui| self.overview(ui));
+        }
         if self.selected.as_ref().map(|id| self.snap.find(id).is_some()).unwrap_or(false) {
             egui::Panel::bottom("detail")
                 .frame(Frame::NONE.fill(SURFACE).inner_margin(Margin::symmetric(16, 10)))

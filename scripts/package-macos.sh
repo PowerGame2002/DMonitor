@@ -46,6 +46,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Licenses go inside the bundle before signing, so the signature covers them.
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cp licenses/THIRD_PARTY_LICENSES-macos.txt "$app/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" dist/DMonitor-macos.zip
