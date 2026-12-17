@@ -44,6 +44,10 @@ if (git tag -l $tag) { throw "Tag $tag already exists." }
 if (-not (git remote)) { throw "No git remote. Push the repository to GitHub first." }
 if ($NotesFile) { $Notes = [IO.File]::ReadAllText((Resolve-Path $NotesFile).Path) }
 
+# 0a. Third-party licenses (embedded in the program, shipped in the packages), fresh from
+#     Cargo.lock. First, before anything is changed: cargo-about runs with --locked.
+& (Join-Path $PSScriptRoot 'licenses.ps1')
+
 # 0. Without -Notes / -NotesFile: the "Unreleased" section of CHANGELOG.md becomes the release
 #    notes, and moves under a heading for this version (a fresh "Unreleased" stays on top).
 $logPath = Join-Path (Get-Location) "CHANGELOG.md"
@@ -69,9 +73,6 @@ $site = [IO.File]::ReadAllText($sitePath)
 $site = ([regex]'(id="ver">)v[0-9.]+(<)').Replace($site, "`${1}v$Version`${2}", 1)
 $site = ([regex]'(id="updv">DMonitor )[0-9.]+(<)').Replace($site, "`${1}$Version`${2}", 1)
 [IO.File]::WriteAllText($sitePath, $site)
-
-# 1c. Third-party licenses (embedded in the program, shipped in the packages), fresh from Cargo.lock
-& (Join-Path $PSScriptRoot 'licenses.ps1')
 
 # 2. Local check build (close any DMonitor started from target\release first, or the exe is locked)
 cargo build --release
