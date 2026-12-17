@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod i18n;
+mod instance;
 mod licenses;
 mod app;
 mod autostart;
@@ -148,19 +149,39 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    // After a self-update: wait for the previous instance to exit (and remove its .old exe)
+    // before taking over as the running instance.
+    update::finish_restart(&args);
+
+    // One DMonitor at a time: a second start shows the running one's window and exits. This
+    // comes before the elevated relaunch, so starting it again never asks UAC for nothing.
+    #[cfg_attr(not(windows), allow(unused_mut))] // only the Windows elevation path re-takes it
+    let mut instance = instance::acquire();
+    if instance.is_none() {
+        instance::signal_running();
+        return Ok(());
+    }
+
     // Windows: start elevated by default, as per-core CPU sensors need administrator rights.
     // If the UAC prompt is declined, DMonitor simply continues without them.
     #[cfg(windows)]
     if !args.iter().any(|a| a == "--no-elevate") && !providers::win::is_elevated() && config::Config::load().run_as_admin {
         let mut pass: Vec<String> = args.iter().skip(1).cloned().collect();
         pass.push("--no-elevate".into()); // never loop
+        drop(instance.take()); // let go, so the elevated copy becomes the instance
         if providers::win::restart_elevated_with(&pass) {
             return Ok(());
         }
+        // UAC declined: carry on here, as the instance again.
+        instance = instance::acquire();
+        if instance.is_none() {
+            instance::signal_running();
+            return Ok(());
+        }
     }
-
-    // After a self-update: wait for the previous instance to exit and remove its .old exe.
-    update::finish_restart(&args);
+    if let Some(g) = &instance {
+        g.listen();
+    }
     if let Some(v) = args.iter().position(|a| a == "--updated-from").and_then(|i| args.get(i + 1)) {
         app::UPDATED_FROM.set(v.clone()).ok();
     }
@@ -196,5 +217,6 @@ fn main() -> eframe::Result {
         viewport = viewport.with_inner_size([w, h]).with_active(false);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let _instance = instance; // held until the window closes
     eframe::run_native("DMonitor", options, Box::new(|cc| Ok(Box::new(app::DMonitorApp::new(cc)))))
 }

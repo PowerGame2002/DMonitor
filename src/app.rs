@@ -336,6 +336,8 @@ impl DMonitorApp {
             frames: 0,
             autostart_on: None,
         };
+        // A second start asks this one to show its window; it needs the context to wake the UI.
+        crate::instance::set_context(cc.egui_ctx.clone());
         // A sign-in task from 0.1.5 may run the exe from a folder anyone can write to.
         std::thread::spawn(crate::autostart::secure_existing);
         if let Some(from) = UPDATED_FROM.get() {
@@ -505,25 +507,35 @@ impl DMonitorApp {
         p.rect_filled(rect, 10.0, if resp.hovered() { HOVER } else { SURFACE });
         p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 12.0), vec2(3.0, rect.height() - 24.0)), 2.0, accent);
 
-        // Main value: the hottest temperature, else the first load.
+        // The hottest temperature goes on a tile; the load (or the battery's charge) on a ring.
         let temps = hw.groups.iter().filter(|g| g.kind == SensorKind::Temperature).flat_map(|g| &g.sensors);
         let hottest = temps.filter(|s| s.value.is_some()).max_by(|a, b| a.value.partial_cmp(&b.value).unwrap_or(std::cmp::Ordering::Equal));
         let load = hw.groups.iter().filter(|g| g.kind == SensorKind::Utilization).flat_map(|g| &g.sensors).find(|s| s.unit == Unit::Percent && s.value.is_some());
         let charge = hw.groups.iter().flat_map(|g| &g.sensors).find(|s| s.id.ends_with("/charge") && s.value.is_some());
-        let main = hottest.or(charge).or(load);
-        let (tile_bg, text) = match main {
-            Some(s) if s.unit == Unit::Celsius => {
-                let v = s.value.unwrap_or(0.0);
-                let bg = if self.cfg.color_values { theme::temp_scale(v, self.cfg.warn_temp, self.cfg.hot_temp) } else { TILE_NEUTRAL };
-                (bg, format!("{:.0}°", s.unit.display_value(v, f)))
-            }
-            Some(s) => {
-                let v = s.value.unwrap_or(0.0);
-                let bg = if self.cfg.color_values && s.kind == SensorKind::Utilization { theme::load_scale(v) } else { TILE_NEUTRAL };
-                (bg, format!("{:.0}%", v))
-            }
-            None => (TILE_MISSING, "–".into()),
-        };
+        let level = charge.or(if hw.kind == HardwareKind::Storage { None } else { load });
+        let tile = hottest.map(|s| {
+            let v = s.value.unwrap_or(0.0);
+            let bg = if self.cfg.color_values { theme::temp_scale(v, self.cfg.warn_temp, self.cfg.hot_temp) } else { TILE_NEUTRAL };
+            (bg, format!("{:.0}°", s.unit.display_value(v, f)))
+        });
+        let ring_of = level.map(|s| {
+            let v = s.value.unwrap_or(0.0);
+            let color = if !self.cfg.color_values {
+                TILE_NEUTRAL
+            } else if charge.is_some() {
+                // A battery: full is good, empty is the warning.
+                if v >= 50.0 {
+                    OK
+                } else if v >= 20.0 {
+                    WARN
+                } else {
+                    HOT
+                }
+            } else {
+                theme::load_scale(v)
+            };
+            (v, color, format!("{:.0}%", v))
+        });
 
         // Title: what it is, then which one.
         let short = match hw.kind {
@@ -537,24 +549,48 @@ impl DMonitorApp {
         let x0 = rect.left() + 14.0;
         p.text(pos2(x0, rect.top() + 10.0), Align2::LEFT_TOP, hw_icon(hw.kind), font(14.0), accent);
         let title = p.text(pos2(x0 + 20.0, rect.top() + 10.0), Align2::LEFT_TOP, short, font_sb(13.0), TEXT);
-        let name_left = title.right() + 8.0;
-        let room = rect.right() - 10.0 - name_left;
-        if room > 30.0 {
-            let galley = ui.fonts_mut(|fo| {
-                let mut job = egui::text::LayoutJob::simple_singleline(hw.name.clone(), font(10.5), TEXT_FAINT);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let truncated = |ui: &Ui, text: String, size: f32, color: Color32, width: f32| {
+            ui.fonts_mut(|fo| {
+                let mut job = egui::text::LayoutJob::simple_singleline(text, font(size), color);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(width);
                 fo.layout_job(job)
-            });
-            p.galley(pos2(name_left, rect.top() + 12.0), galley, TEXT_FAINT);
+            })
+        };
+        let name_left = title.right() + 8.0;
+        if rect.right() - 10.0 - name_left > 30.0 {
+            p.galley(pos2(name_left, rect.top() + 12.0), truncated(ui, hw.name.clone(), 10.5, TEXT_FAINT, rect.right() - 10.0 - name_left), TEXT_FAINT);
         }
 
-        // Tile with the main value, as in the tray.
-        let tile = Rect::from_min_size(pos2(x0, rect.top() + 32.0), vec2(46.0, 34.0));
-        p.rect_filled(tile, 7.0, tile_bg);
-        p.text(tile.center(), Align2::CENTER_CENTER, &text, font_sb(17.0), theme::ink_on(tile_bg));
+        // Left: the temperature tile, or the ring where the device has no temperature.
+        // Right: the ring, when the tile took the left.
+        let mid_y = rect.top() + 49.0;
+        let (r, w) = (19.0, 5.0);
+        let mut left_end = x0;
+        let mut ring_right = None;
+        match (&tile, &ring_of) {
+            (Some((bg, text)), ring) => {
+                let t = Rect::from_min_size(pos2(x0, mid_y - 17.0), vec2(46.0, 34.0));
+                p.rect_filled(t, 7.0, *bg);
+                p.text(t.center(), Align2::CENTER_CENTER, text, font_sb(17.0), theme::ink_on(*bg));
+                left_end = t.right();
+                if let Some((v, color, label)) = ring {
+                    let c = pos2(rect.right() - 14.0 - r - w / 2.0, mid_y);
+                    load_ring(&p, c, r, w, *v as f32 / 100.0, *color, label);
+                    ring_right = Some(c.x - r - w / 2.0);
+                }
+            }
+            (None, Some((v, color, label))) => {
+                let c = pos2(x0 + r + w / 2.0, mid_y);
+                load_ring(&p, c, r, w, *v as f32 / 100.0, *color, label);
+                left_end = c.x + r + w / 2.0;
+            }
+            (None, None) => {}
+        }
 
-        // The rest of the device summary, two items per line.
-        let mut parts: Vec<String> = self.summary(hw).split("  ·  ").map(str::to_string).filter(|s| !s.is_empty() && s.trim_end_matches(|c: char| !c.is_ascii_digit()) != text.trim_end_matches(|c: char| !c.is_ascii_digit())).collect();
+        // The rest of the device summary beside them (what the tile and ring show left out).
+        let shown: Vec<String> = [tile.as_ref().map(|t| t.1.clone()), ring_of.as_ref().map(|r| r.2.clone())].into_iter().flatten().collect();
+        let digits = |s: &str| s.chars().filter(|c| c.is_ascii_digit()).collect::<String>();
+        let mut parts: Vec<String> = self.summary(hw).split("  ·  ").map(str::to_string).filter(|s| !s.is_empty() && !shown.iter().any(|x| digits(x) == digits(s))).collect();
         let find = |key: &str| hw.groups.iter().flat_map(|g| &g.sensors).find(|s| s.id.ends_with(key)).and_then(|s| s.value);
         let hm = |min: f64| format!("{}:{:02}", (min / 60.0) as u64, (min % 60.0) as u64);
         match hw.kind {
@@ -565,21 +601,30 @@ impl DMonitorApp {
             }
             _ => {}
         }
-        let lines: Vec<String> = parts.chunks(2).take(2).map(|c| c.join("  ·  ")).collect();
+        let text_x = left_end + 10.0;
+        let text_w = ring_right.map(|x| x - 8.0).unwrap_or(rect.right() - 12.0) - text_x;
+        // Narrow between a tile and a ring: one item per line.
+        let per_line = if ring_right.is_some() { 1 } else { 2 };
+        let lines: Vec<String> = parts.chunks(per_line).take(2).map(|c| c.join("  ·  ")).collect();
         for (i, line) in lines.iter().enumerate() {
-            p.text(pos2(tile.right() + 10.0, tile.top() + 2.0 + i as f32 * 16.0), Align2::LEFT_TOP, line, font(12.0), if i == 0 { TEXT } else { TEXT_DIM });
+            if text_w > 20.0 {
+                let color = if i == 0 { TEXT } else { TEXT_DIM };
+                p.galley(pos2(text_x, mid_y - 15.0 + i as f32 * 16.0), truncated(ui, line.clone(), 12.0, color, text_w), color);
+            }
         }
 
-        // Graph of the main value along the bottom.
-        if let Some(s) = main {
+        // Graph of the temperature (or the load) along the bottom.
+        let graphed = hottest.or(level);
+        if let Some(s) = graphed {
             if s.stats.history.len() > 1 {
-                let g = Rect::from_min_max(pos2(x0, rect.bottom() - 16.0), pos2(rect.right() - 12.0, rect.bottom() - 6.0));
-                sparkline(&p, g, &s.stats.history, if tile_bg == TILE_MISSING { TEXT_DIM } else { tile_bg }, s.unit, f);
+                let color = tile.as_ref().map(|t| t.0).or(ring_of.as_ref().map(|r| r.1)).unwrap_or(TEXT_DIM);
+                let g = Rect::from_min_max(pos2(x0, rect.bottom() - 14.0), pos2(rect.right() - 12.0, rect.bottom() - 5.0));
+                sparkline(&p, g, &s.stats.history, color, s.unit, f);
             }
         }
         let resp = resp.on_hover_text(format!("{}\n{}", hw.name, t("Click for the graph")));
         if resp.clicked() {
-            return main.map(|s| s.id.clone());
+            return graphed.map(|s| s.id.clone());
         }
         None
     }
@@ -803,6 +848,16 @@ impl DMonitorApp {
         (bg, theme::ink_on(bg))
     }
 
+    /// Bring the window up: out of the tray, restored and in front.
+    fn show_window(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.in_tray = false;
+        self.start_pending = false;
+        self.tray_shown_at = Some(Instant::now());
+    }
+
     fn tray_poll(&mut self, ctx: &egui::Context) {
         // "Keep running in the tray": closing or minimizing the window hides it while an icon
         // is there to bring it back (Quit in the tray menu still quits).
@@ -827,6 +882,10 @@ impl DMonitorApp {
                 self.start_pending = false;
             }
         }
+        // DMonitor was started again: bring this window up instead (also from the tray).
+        if crate::instance::take_show_request() {
+            self.show_window(ctx);
+        }
         let keep = self.cfg.tray_keep && self.tray.active() && !self.quitting;
         let (close, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized == Some(true)));
         if keep && close {
@@ -848,13 +907,7 @@ impl DMonitorApp {
         let px = crate::tray::icon_px(ctx.native_pixels_per_point().unwrap_or(1.0));
         for a in self.tray.update(entries, px, self.cfg.tray_keep) {
             match a {
-                crate::tray::Action::Show => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    self.in_tray = false;
-                    self.tray_shown_at = Some(Instant::now());
-                }
+                crate::tray::Action::Show => self.show_window(ctx),
                 crate::tray::Action::Remove(id) => {
                     self.cfg.tray.retain(|x| *x != id);
                     self.mark_dirty();
@@ -2849,6 +2902,24 @@ impl eframe::App for DMonitorApp {
 /// Sensors whose value fits a tray tile: temperatures, percentages and power.
 fn tray_capable(s: &Sensor) -> bool {
     matches!(s.unit, Unit::Celsius | Unit::Percent | Unit::Watt)
+}
+
+/// A load ring: a faint track, the filled part in `color` from the top, clockwise, the value inside.
+fn load_ring(p: &egui::Painter, c: Pos2, r: f32, w: f32, frac: f32, color: Color32, label: &str) {
+    p.circle_stroke(c, r, Stroke::new(w, Color32::from_rgb(0x26, 0x2F, 0x40)));
+    let frac = frac.clamp(0.0, 1.0);
+    if frac > 0.004 {
+        let n = ((72.0 * frac).ceil() as usize).max(2);
+        let start = -std::f32::consts::FRAC_PI_2;
+        let pts: Vec<Pos2> = (0..=n)
+            .map(|i| {
+                let a = start + std::f32::consts::TAU * frac * i as f32 / n as f32;
+                c + vec2(a.cos(), a.sin()) * r
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(w, color)));
+    }
+    p.text(c, Align2::CENTER_CENTER, label, font_sb(if label.len() > 3 { 11.0 } else { 12.5 }), TEXT);
 }
 
 fn first_char(s: &str) -> char {

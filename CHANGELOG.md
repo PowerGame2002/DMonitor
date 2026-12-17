@@ -5,6 +5,12 @@ next release will contain.
 
 ## Unreleased
 
+**New**
+- **Load rings on the overview cards:** the CPU's and GPU's load (GPU Total), the memory in use and the battery's charge as a ring that fills with the value, in the same colors as the tiles. Where a device has a temperature, its tile stays on the left and the ring sits on the right.
+
+**Fixed**
+- **Only one DMonitor runs at a time.** Starting it again (a second double-click, or the sign-in start while it already runs) no longer opens another copy: the running one comes to the front, also from the tray, and the new start closes. On Windows this happens before any administrator prompt, so starting it twice never asks UAC for nothing.
+
 ## 0.1.6
 
 **New**
