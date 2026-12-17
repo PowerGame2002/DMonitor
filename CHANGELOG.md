@@ -5,6 +5,8 @@ next release will contain.
 
 ## Unreleased
 
+## 0.1.7
+
 **New**
 - **Load rings on the overview cards:** the CPU's and GPU's load (GPU Total), the memory in use and the battery's charge as a ring that fills with the value, in the same colors as the tiles. Where a device has a temperature, its tile stays on the left and the ring sits on the right.
 
