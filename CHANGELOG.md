@@ -8,9 +8,13 @@ next release will contain.
 **New**
 - **The first start follows the system language:** Hungarian on a Hungarian Windows, macOS or Linux, English otherwise. A language picked in Settings → Language stays as it is.
 - **CPU package power on Intel Macs** (SMC `PCPC`), under the CPU.
+- **Per-core temperatures on Intel Macs** (SMC `TC<n>C`): *Cores (Max)* with each core under it.
+- **Fans by name on Macs** ("Left side", "Right side" from the SMC) and how fast each runs against its maximum, in %.
+- **Network ports by name on macOS:** "Wi-Fi (en0)" instead of "en0"; Thunderbolt ports show only once they carry traffic.
 
 **Fixed**
 - **Total system power was missing on Intel Macs:** their SMC reports `PSTR` as a signed fixed-point value (`sp87`), which was not decoded.
+- **Two "Battery" temperatures on Macs:** the SMC's is now *Battery (SMC)*, and sensors that share a label get a number.
 
 ## 0.1.7
 
