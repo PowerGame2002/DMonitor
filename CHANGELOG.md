@@ -5,6 +5,8 @@ next release will contain.
 
 ## Unreleased
 
+## 0.1.6
+
 **New**
 - **Overview cards** above the table: CPU, each GPU, memory, the system drive and the battery at a glance. Each card shows the hottest temperature on a tile colored like the tray tiles (or the load where there is no temperature), the load, clock, power or memory in use beside it, and a small graph. Click a card for the big graph of its value.
 - **The overview cards can be turned on and off** with the new button next to *Expand* / *Collapse* (four squares), or in Settings → Display → *Show overview cards above the table*. They are on at the first start.
